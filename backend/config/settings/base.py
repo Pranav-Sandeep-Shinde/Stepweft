@@ -92,3 +92,37 @@ REST_FRAMEWORK = {
 }
 
 CORS_ALLOW_CREDENTIALS = True
+
+
+def email_settings(environment):
+    """Email delivery settings shared by local, test, and production.
+
+    The default console backend makes email nodes useful without external SMTP
+    credentials. Deployments can switch to SMTP or file-based delivery purely
+    through environment variables.
+    """
+    backend = environment(
+        "EMAIL_BACKEND",
+        default="django.core.mail.backends.console.EmailBackend",
+    )
+    file_path = environment("EMAIL_FILE_PATH", default="")
+    if backend.endswith("filebased.EmailBackend") and file_path:
+        Path(file_path).mkdir(parents=True, exist_ok=True)
+    return {
+        "EMAIL_BACKEND": backend,
+        "EMAIL_FILE_PATH": file_path,
+        "DEFAULT_FROM_EMAIL": environment(
+            "DEFAULT_FROM_EMAIL",
+            default="FlowForge <no-reply@flowforge.local>",
+        ),
+        "EMAIL_HOST": environment("EMAIL_HOST", default=""),
+        "EMAIL_PORT": environment.int("EMAIL_PORT", default=587),
+        "EMAIL_HOST_USER": environment("EMAIL_HOST_USER", default=""),
+        "EMAIL_HOST_PASSWORD": environment("EMAIL_HOST_PASSWORD", default=""),
+        "EMAIL_USE_TLS": environment.bool("EMAIL_USE_TLS", default=True),
+        "EMAIL_USE_SSL": environment.bool("EMAIL_USE_SSL", default=False),
+        "EMAIL_TIMEOUT": environment.int("EMAIL_TIMEOUT", default=10),
+    }
+
+
+globals().update(email_settings(env))

@@ -28,6 +28,12 @@ export const NODE_META: Record<string, { icon: IconName; tone: string; label: st
     label: 'Condition',
     blurb: 'Routes the run down a true or false path',
   },
+  email_send: {
+    icon: 'mail',
+    tone: 'emerald',
+    label: 'Send email',
+    blurb: 'Sends a templated email through your mail backend',
+  },
 };
 
 export function nodeMeta(type: string) {
@@ -49,6 +55,19 @@ export function nodeSummary(type: string, config: Record<string, any>): string {
     const left = config?.left;
     const leftLabel = left && typeof left === 'object' ? left.from ?? left.path ?? 'value' : left ?? 'value';
     return `${leftLabel} ${config?.operator || 'equals'} ${config?.right ?? '…'}`;
+  }
+  if (type === 'email_send') {
+    const label = (value: unknown) => {
+      if (value === undefined || value === null) return '';
+      if (typeof value === 'object') {
+        const spec = value as Record<string, unknown>;
+        return String(spec.from ?? spec.path ?? spec.literal ?? 'value');
+      }
+      return String(value);
+    };
+    const to = label(config?.to);
+    const subject = label(config?.subject);
+    return [to && `To ${to}`, subject && `“${subject}”`].filter(Boolean).join(' · ') || 'No recipient configured';
   }
   if (type === 'manual_trigger') {
     return 'Runs on demand with your input';

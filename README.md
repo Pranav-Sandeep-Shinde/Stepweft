@@ -11,8 +11,10 @@ Working today:
 - Session auth with CSRF-protected mutations
 - Organizations (tenants), memberships, and roles: Owner / Admin / Member
 - Workflow CRUD, atomic full-graph save/load, versioned snapshots and atomic restore
-- Visual editor based on React Flow with `manual_trigger`, `http_request`, and
-  `condition` nodes
+- Visual editor based on React Flow with `manual_trigger`, `http_request`,
+  `condition`, and `email_send` nodes
+- Email automation with `{{path}}` templating from the run payload or previous
+  nodes; local development captures messages as files
 - Synchronous durable executions with per-node status, input/output, and timing
 - Run history and snapshot preview/restore inside the editor
 
@@ -45,6 +47,11 @@ Create `backend/.env`:
 ```dotenv
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/FlowForge
 SECRET_KEY=replace-with-a-long-random-value
+
+# Local email capture. Switch to smtp.EmailBackend plus EMAIL_HOST etc. for real delivery.
+EMAIL_BACKEND=django.core.mail.backends.filebased.EmailBackend
+EMAIL_FILE_PATH=./.emails
+DEFAULT_FROM_EMAIL="FlowForge <no-reply@flowforge.local>"
 ```
 
 Apply migrations, seed the admin, and start the API:
@@ -88,6 +95,25 @@ Open <http://127.0.0.1:5173>. The Vite dev server proxies `/api` and `/admin` to
 5. Drag from the trigger's bottom handle to the HTTP node's top handle.
 6. Click **Save graph**, then **Run now**.
 7. Open the **Runs** tab to see each node's status, output, and duration.
+
+### Your first email automation
+
+1. Create a workflow and add a **Manual trigger**.
+2. Add a **Send email** node and connect the trigger to it.
+3. Select the email node. The default config sends a welcome message to
+   `{{input.email}}` with `{{input.name}}` in the subject and body.
+4. Keep the default run payload (`name` and `email`) or change it in the **Runs**
+   tab.
+5. Click **Run now**, then open **Runs** to inspect the email node's output.
+
+In local development the message is written to `backend/.emails/`. For real
+delivery, set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` and
+configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`,
+`EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL`.
+
+Supported placeholders in email fields: `{{input.email}}`,
+`{{input.name}}`, `{{last.body.title}}`, and `{{nodes.<node-uuid>.body.title}}`.
+You can also use `{"from": "input.email"}` in any config field.
 
 To version the graph, save it first, then open **Snapshots** and choose
 **Create snapshot**. You can preview a snapshot and restore it atomically.
