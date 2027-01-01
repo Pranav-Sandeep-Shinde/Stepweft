@@ -12,7 +12,7 @@ Builds on [ADR-001 — Use a Monorepo](ADR-001-monorepo.md).
 
 ## Context
 
-FF-001/FF-002 left FlowForge with organization and workflow models, migrations,
+FF-001/FF-002 left Stepweft with organization and workflow models, migrations,
 and a versioned API skeleton, but every domain `urlpatterns` list except health
 was empty. There was no authentication policy, no workspace management API, and
 no place where "may this user touch this organization?" was decided. The

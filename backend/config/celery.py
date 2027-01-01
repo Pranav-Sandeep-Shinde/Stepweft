@@ -1,4 +1,4 @@
-﻿"""Celery application for FlowForge background execution."""
+﻿"""Celery application for Stepweft background execution."""
 
 import logging
 import os
@@ -10,7 +10,7 @@ from kombu import Exchange, Queue
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.local")
 
-app = Celery("flowforge")
+app = Celery("stepweft")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
 
@@ -21,7 +21,7 @@ app.conf.task_queues = (
     Queue("email", exchange=email_exchange, routing_key="email"),
 )
 app.conf.task_routes = {
-    "flowforge.run_workflow_execution": {"queue": "workflows"},
+    "stepweft.run_workflow_execution": {"queue": "workflows"},
 }
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 @worker_ready.connect
 def reconcile_on_worker_startup(sender=None, **kwargs):
-    if not getattr(settings, "FLOWFORGE_RECONCILE_ON_STARTUP", True):
+    if not getattr(settings, "STEPWEFT_RECONCILE_ON_STARTUP", True):
         return
     try:
         from modules.executions.application.reconciler import reconcile_stale_executions

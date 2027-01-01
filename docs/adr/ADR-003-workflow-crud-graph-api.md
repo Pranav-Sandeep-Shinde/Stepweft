@@ -12,7 +12,7 @@ Builds on [ADR-002 — Organization Membership API and the Tenant Authorization 
 
 ## Context
 
-After FF-003, FlowForge could create organizations and manage memberships, but
+After FF-003, Stepweft could create organizations and manage memberships, but
 workflow data was only reachable through internal model/repository code. The
 `/api/v1/organizations/<id>/workflows/` route module was empty, so the product
 could not create, edit, persist, or reload workflow definitions through the API.

@@ -1,4 +1,4 @@
-# FF-001 — FlowForge Architecture Audit
+# FF-001 — Stepweft Architecture Audit
 
 **Scope:** Read-only review of the repository as inspected on 2026-11-14. No source code, migrations, dependencies, or database contents were changed. The audit does not connect to the configured PostgreSQL database; statements about its live schema or applied migration history are therefore explicitly marked unknown.
 
@@ -23,7 +23,7 @@ flowchart LR
   ApiRoot[/api/v1/ router]
   Health[Health endpoint]
   EmptyApis[Empty domain API routes\nidentity / organizations / workflows / executions / notifications]
-  Auth[Django built-in auth tables\nno FlowForge identity API]
+  Auth[Django built-in auth tables\nno Stepweft identity API]
   Org[(Organization + Membership models)]
   Workflow[(Workflow + Node + Edge models)]
   DB[(DATABASE_URL database\nPostgreSQL configured)]
@@ -56,7 +56,7 @@ flowchart LR
 
 - The accepted architecture decision is a monorepo, with frontend and backend evolving together ([ADR-001](adr/ADR-001-monorepo.md)).
 - The backend is a Django project under `backend/config` with module-oriented packages under `backend/modules`. `config.urls` mounts admin at `/admin/` and the API router at `/api/`; the API router adds `/v1/` and includes six domain route modules ([`config/urls.py`](../backend/config/urls.py#L22), [`config/api/urls.py`](../backend/config/api/urls.py#L3), [`config/api/v1/urls.py`](../backend/config/api/v1/urls.py#L3)).
-- Django's built-in auth, admin, sessions, content types, and static files are installed. Among FlowForge modules, only `organizations` and `workflows` are in `INSTALLED_APPS` ([`settings/base.py`](../backend/config/settings/base.py#L37)). The local and production settings repeat this same app and middleware setup ([`settings/local.py`](../backend/config/settings/local.py#L37), [`settings/production.py`](../backend/config/settings/production.py#L37)).
+- Django's built-in auth, admin, sessions, content types, and static files are installed. Among Stepweft modules, only `organizations` and `workflows` are in `INSTALLED_APPS` ([`settings/base.py`](../backend/config/settings/base.py#L37)). The local and production settings repeat this same app and middleware setup ([`settings/local.py`](../backend/config/settings/local.py#L37), [`settings/production.py`](../backend/config/settings/production.py#L37)).
 - `config.asgi` and `config.wsgi` both load the local settings. The ASGI entry point is only Django's standard `get_asgi_application`; there is no Channels `ProtocolTypeRouter`, websocket URL router, or authentication stack ([`asgi.py`](../backend/config/asgi.py#L10), [`wsgi.py`](../backend/config/wsgi.py#L10)).
 - The frontend is a Vite + React + TypeScript app. Its entry point renders one `App` in `StrictMode` ([`main.tsx`](../frontend/frontend/src/main.tsx#L1)). `App.tsx` renders the Vite/React getting-started screen and a local counter ([`App.tsx`](../frontend/frontend/src/App.tsx#L7)).
 - React Flow, TanStack Query, Axios, React Router, React Hook Form, Zod, and Zustand are declared as frontend dependencies, but no source imports using them were found in `frontend/frontend/src` ([`package.json`](../frontend/frontend/package.json#L12)).
@@ -156,7 +156,7 @@ flowchart LR
 | MVP capability | Current verified state | Evidence |
 |---|---|---|
 | Organization workspaces and memberships | Basic models exist; management APIs, membership services, and authorization do not. | [`organizations/models.py`](../backend/modules/organizations/models.py#L6), [`organizations/api/urls.py`](../backend/modules/organizations/api/urls.py) |
-| Authenticated tenant-safe access | Django auth middleware exists; FlowForge auth endpoints, API auth policy, and tenant checks are absent. | [`settings/base.py`](../backend/config/settings/base.py#L49), [`identity/api/urls.py`](../backend/modules/identity/api/urls.py), [`repositories.py`](../backend/modules/workflows/application/repositories.py#L9) |
+| Authenticated tenant-safe access | Django auth middleware exists; Stepweft auth endpoints, API auth policy, and tenant checks are absent. | [`settings/base.py`](../backend/config/settings/base.py#L49), [`identity/api/urls.py`](../backend/modules/identity/api/urls.py), [`repositories.py`](../backend/modules/workflows/application/repositories.py#L9) |
 | Visual graph editor | Frontend remains a Vite sample; React Flow is only a dependency. | [`App.tsx`](../frontend/frontend/src/App.tsx#L7), [`package.json`](../frontend/frontend/package.json#L12) |
 | Workflow graph persistence | Models and basic repository write methods exist; no REST API or graph-level validation/save contract exists. | [`models.py`](../backend/modules/workflows/models.py#L8), [`repositories.py`](../backend/modules/workflows/application/repositories.py#L15), [`api/urls.py`](../backend/modules/workflows/api/urls.py) |
 | Manual trigger | No trigger model, endpoint, command, or execution entry point found. | [`workflows/models.py`](../backend/modules/workflows/models.py), [`executions`](../backend/modules/executions/models.py) |

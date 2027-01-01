@@ -4,11 +4,11 @@ from django.db import transaction
 
 
 class Command(BaseCommand):
-    help = "Seed a default FlowForge admin/superuser for local development."
+    help = "Seed a default Stepweft admin/superuser for local development."
 
     def add_arguments(self, parser):
         parser.add_argument("--username", default="admin")
-        parser.add_argument("--email", default="admin@flowforge.local")
+        parser.add_argument("--email", default="admin@stepweft.local")
         parser.add_argument("--password", default="Admin123!ChangeMe")
         parser.add_argument(
             "--reset-password",

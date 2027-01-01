@@ -5,7 +5,7 @@ from .base import *  # noqa: F403
 
 DEBUG = False
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
-SECRET_KEY = "flowforge-test-only-secret-do-not-use-outside-tests"
+SECRET_KEY = "stepweft-test-only-secret-do-not-use-outside-tests"
 
 # Keep test runs independent of DATABASE_URL and any developer or production
 # database. Django creates its test schema only inside this in-memory database.
@@ -16,7 +16,7 @@ DATABASES = {
     }
 }
 
-FLOWFORGE_ASYNC_EXECUTIONS = False
+STEPWEFT_ASYNC_EXECUTIONS = False
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True
-FLOWFORGE_RECONCILE_ON_STARTUP = False
+STEPWEFT_RECONCILE_ON_STARTUP = False

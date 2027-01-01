@@ -1,4 +1,4 @@
-# FlowForge
+# Stepweft
 
 A multi-tenant workflow automation platform. Teams can design a workflow graph
 visually, version it with snapshots, run it, and inspect every node's output and
@@ -15,15 +15,22 @@ Working today:
   `condition`, and `email_send` nodes
 - Email automation with `{{path}}` templating from the run payload or previous
   nodes; local development captures messages as files
-- Synchronous durable executions with per-node status, input/output, and timing
-- Run history and snapshot preview/restore inside the editor
+- Backend-authoritative graph validation on save and run (supported node types,
+  node/edge integrity, condition handles, cycle detection, start-node check)
+- Durable executions with per-node status, input/output, and timing; synchronous
+  by default or asynchronous via Celery + Redis (`STEPWEFT_ASYNC_EXECUTIONS=True`)
+  with atomic `queued -> running` claiming and stale-queue reconciliation
+- Run history with live polling while runs are queued/running, and snapshot
+  preview/restore inside the editor
 
-Planned, not wired in this sprint: Celery/Redis background workers,
-WebSocket/Channels live updates, and hosted deployment.
+Planned next: version-pinned executions (immutable published snapshots), per-node
+retries and idempotency keys, credential/connector isolation, WebSocket/Channels
+live updates, and hosted deployment.
 
 ## Tech stack
 
-- Backend: Django + Django REST Framework, PostgreSQL, session auth, RBAC
+- Backend: Django + Django REST Framework, PostgreSQL, Celery + Redis (optional
+  async execution), session auth, RBAC
 - Frontend: Vite + React + TypeScript, React Router, TanStack Query, Axios,
   React Flow
 - Tests: Django test runner against an in-memory SQLite test database
@@ -32,6 +39,12 @@ WebSocket/Channels live updates, and hosted deployment.
 ## Quick start (local)
 
 Prerequisites: Python 3.12+, Node 20+, and a running PostgreSQL instance.
+Redis is only needed when running executions asynchronously (or to run a Celery
+worker). To start Redis locally with Docker:
+
+```powershell
+docker run -d --name stepweft-redis -p 6379:6379 redis:7-alpine
+```
 
 ### 1. Backend
 
@@ -45,13 +58,21 @@ pip install -r requirements.txt
 Create `backend/.env`:
 
 ```dotenv
-DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/FlowForge
+DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/Stepweft
 SECRET_KEY=replace-with-a-long-random-value
 
 # Local email capture. Switch to smtp.EmailBackend plus EMAIL_HOST etc. for real delivery.
 EMAIL_BACKEND=django.core.mail.backends.filebased.EmailBackend
 EMAIL_FILE_PATH=./.emails
-DEFAULT_FROM_EMAIL="FlowForge <no-reply@flowforge.local>"
+DEFAULT_FROM_EMAIL="Stepweft <no-reply@stepweft.local>"
+
+# Optional async execution via Celery + Redis (synchronous when false/unset).
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
+STEPWEFT_ASYNC_EXECUTIONS=True
+STEPWEFT_EXECUTION_QUEUE_TTL_SECONDS=300
+STEPWEFT_EXECUTION_MAX_ENQUEUE_ATTEMPTS=3
+STEPWEFT_RECONCILE_ON_STARTUP=True
 ```
 
 Apply migrations, seed the admin, and start the API:
@@ -62,10 +83,26 @@ python manage.py seed_admin
 python manage.py runserver
 ```
 
+When `STEPWEFT_ASYNC_EXECUTIONS=True` (and not using eager test mode), also start
+at least one worker in a second terminal so queued runs execute:
+
+```powershell
+celery -A config worker -l info -Q workflows --concurrency=2
+```
+
+PostgreSQL is the source of truth and Redis only transports task messages. If a
+message is lost while a row stays `queued`, the worker reconciles stale rows on
+startup; you can also run reconciliation on a schedule or loop:
+
+```powershell
+python manage.py reconcile_executions
+python manage.py reconcile_executions --loop --interval 60
+```
+
 The seeder is idempotent. Defaults:
 
 - Username: `admin`
-- Email: `admin@flowforge.local`
+- Email: `admin@stepweft.local`
 - Password: `Admin123!ChangeMe`
 
 Change the password after the first login. To rotate the seeded password later:

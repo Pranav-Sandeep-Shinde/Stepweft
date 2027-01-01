@@ -19,8 +19,8 @@ def reconcile_stale_executions(*, ttl_seconds=None, max_attempts=None, dispatch=
     Postgres is source of truth; Redis is transport only. Each pass increments
     enqueue_attempts atomically so a broken broker cannot cause infinite retries.
     """
-    ttl = ttl_seconds if ttl_seconds is not None else getattr(settings, "FLOWFORGE_EXECUTION_QUEUE_TTL_SECONDS", 300)
-    cap = max_attempts if max_attempts is not None else getattr(settings, "FLOWFORGE_EXECUTION_MAX_ENQUEUE_ATTEMPTS", 3)
+    ttl = ttl_seconds if ttl_seconds is not None else getattr(settings, "STEPWEFT_EXECUTION_QUEUE_TTL_SECONDS", 300)
+    cap = max_attempts if max_attempts is not None else getattr(settings, "STEPWEFT_EXECUTION_MAX_ENQUEUE_ATTEMPTS", 3)
     cutoff = timezone.now() - timedelta(seconds=ttl)
     candidate_ids = list(
         WorkflowExecution.objects.filter(status=WorkflowExecution.Status.QUEUED, created_at__lt=cutoff)

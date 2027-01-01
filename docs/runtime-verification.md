@@ -1,4 +1,4 @@
-# FF-002A — FlowForge Runtime and Database Verification
+# FF-002A — Stepweft Runtime and Database Verification
 
 **Inspection date:** 2026-11-14  
 **Scope:** Read-only verification following [FF-001 architecture audit](architecture-audit.md). No migrations or database writes were run. The configured PostgreSQL connection could not be established from this execution environment, so live PostgreSQL results are marked unknown rather than inferred from SQLite.
@@ -17,7 +17,7 @@
 
 ## 2. Database backend and database name
 
-- **VERIFIED (configured target):** The scheme parsed from `backend/.env` is `postgresql`, and the configured database name is `FlowForge`. All four settings modules build the default connection with `env.db("DATABASE_URL")` ([base.py](../backend/config/settings/base.py#L82), [local.py](../backend/config/settings/local.py#L82), [production.py](../backend/config/settings/production.py#L82), [test.py](../backend/config/settings/test.py#L82)). The connection string and credentials are not included in this report.
+- **VERIFIED (configured target):** The scheme parsed from `backend/.env` is `postgresql`, and the configured database name is `Stepweft`. All four settings modules build the default connection with `env.db("DATABASE_URL")` ([base.py](../backend/config/settings/base.py#L82), [local.py](../backend/config/settings/local.py#L82), [production.py](../backend/config/settings/production.py#L82), [test.py](../backend/config/settings/test.py#L82)). The connection string and credentials are not included in this report.
 - **UNKNOWN (live connection):** A read-only connection attempt using the configured URL failed from this shell. No successful PostgreSQL session was established, so the actual connected backend, database name, server version, and current migration state cannot be confirmed here. Failure diagnostics were withheld to avoid exposing connection details.
 - **VERIFIED (runtime tooling limitation):** The Linux Python available in this shell is Python 3.14 and does not have Django installed. `backend/.venv` contains a Windows `Scripts/python.exe`, which could not be launched from this WSL execution environment. Django management checks could not run in this shell.
 
@@ -44,7 +44,7 @@ The following was checked read-only using SQLite's `mode=ro` connection. These r
 
 | Artifact | Verified tables/history | Relation to PostgreSQL |
 |---|---|---|
-| `backend/config/db.sqlite3` | Contains organization and membership tables. Its FlowForge migration records are `organizations.0001_initial`, `workflows.0001_initial`, and `workflows.0002_remove_organization_created_by_and_more`. It has no workflow, node, or edge tables and no records for workflow migrations 0003–0006. | **VERIFIED for this SQLite file only.** Does not prove PostgreSQL state. |
+| `backend/config/db.sqlite3` | Contains organization and membership tables. Its Stepweft migration records are `organizations.0001_initial`, `workflows.0001_initial`, and `workflows.0002_remove_organization_created_by_and_more`. It has no workflow, node, or edge tables and no records for workflow migrations 0003–0006. | **VERIFIED for this SQLite file only.** Does not prove PostgreSQL state. |
 | `backend/db.sqlite3` | Contains Django built-in tables only; no organization/workflow migration records were found. | **VERIFIED for this SQLite file only.** Does not prove PostgreSQL state. |
 
 - **VERIFIED:** Both SQLite artifacts differ from the complete checked-in workflow migration chain.

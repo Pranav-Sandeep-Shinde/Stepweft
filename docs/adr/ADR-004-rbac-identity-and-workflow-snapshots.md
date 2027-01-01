@@ -14,7 +14,7 @@ Builds on:
 
 ## Context
 
-After FF-003/FF-005, FlowForge had basic organization membership and workflow
+After FF-003/FF-005, Stepweft had basic organization membership and workflow
 CRUD/graph APIs, but several gaps remained:
 
 - Role checks were embedded in services and not exposed as a reusable RBAC

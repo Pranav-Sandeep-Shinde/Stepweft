@@ -1,4 +1,4 @@
-﻿"""Shared Django settings for the FlowForge backend."""
+﻿"""Shared Django settings for the Stepweft backend."""
 
 from pathlib import Path
 
@@ -93,10 +93,21 @@ REST_FRAMEWORK = {
 
 CORS_ALLOW_CREDENTIALS = True
 
-FLOWFORGE_ASYNC_EXECUTIONS = env.bool("FLOWFORGE_ASYNC_EXECUTIONS", default=False)
-FLOWFORGE_EXECUTION_QUEUE_TTL_SECONDS = env.int("FLOWFORGE_EXECUTION_QUEUE_TTL_SECONDS", default=300)
-FLOWFORGE_EXECUTION_MAX_ENQUEUE_ATTEMPTS = env.int("FLOWFORGE_EXECUTION_MAX_ENQUEUE_ATTEMPTS", default=3)
-FLOWFORGE_RECONCILE_ON_STARTUP = env.bool("FLOWFORGE_RECONCILE_ON_STARTUP", default=True)
+def execution_settings(environment):
+    """Execution flags read from .env; re-resolved after read_env in settings modules."""
+    return {
+        "STEPWEFT_ASYNC_EXECUTIONS": environment.bool("STEPWEFT_ASYNC_EXECUTIONS", default=False),
+        "STEPWEFT_EXECUTION_QUEUE_TTL_SECONDS": environment.int(
+            "STEPWEFT_EXECUTION_QUEUE_TTL_SECONDS", default=300
+        ),
+        "STEPWEFT_EXECUTION_MAX_ENQUEUE_ATTEMPTS": environment.int(
+            "STEPWEFT_EXECUTION_MAX_ENQUEUE_ATTEMPTS", default=3
+        ),
+        "STEPWEFT_RECONCILE_ON_STARTUP": environment.bool("STEPWEFT_RECONCILE_ON_STARTUP", default=True),
+    }
+
+
+globals().update(execution_settings(env))
 
 
 def celery_settings(environment):
@@ -133,7 +144,7 @@ def email_settings(environment):
         "EMAIL_FILE_PATH": file_path,
         "DEFAULT_FROM_EMAIL": environment(
             "DEFAULT_FROM_EMAIL",
-            default="FlowForge <no-reply@flowforge.local>",
+            default="Stepweft <no-reply@stepweft.local>",
         ),
         "EMAIL_HOST": environment("EMAIL_HOST", default=""),
         "EMAIL_PORT": environment.int("EMAIL_PORT", default=587),

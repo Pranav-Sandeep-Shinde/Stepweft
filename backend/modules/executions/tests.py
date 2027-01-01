@@ -86,7 +86,7 @@ class ExecutionApiTests(APITestCase):
 
 @override_settings(
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-    DEFAULT_FROM_EMAIL="FlowForge <no-reply@flowforge.local>",
+    DEFAULT_FROM_EMAIL="Stepweft <no-reply@stepweft.local>",
 )
 class EmailNodeExecutionTests(APITestCase):
     def setUp(self):
@@ -138,7 +138,7 @@ class EmailNodeExecutionTests(APITestCase):
         self.assertEqual(message.subject, "Welcome, Alex")
         self.assertIn("Hi Alex,", message.body)
         self.assertIn("Welcome aboard!", message.body)
-        self.assertEqual(message.from_email, "FlowForge <no-reply@flowforge.local>")
+        self.assertEqual(message.from_email, "Stepweft <no-reply@stepweft.local>")
         output = response.data["output"]["Welcome email"]
         self.assertTrue(output["ok"])
         self.assertEqual(output["to"], ["alex@example.com"])

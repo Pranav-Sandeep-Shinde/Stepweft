@@ -4,7 +4,7 @@ import environ
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
-from .base import ENV_FILE, email_settings, env
+from .base import ENV_FILE, celery_settings, email_settings, env, execution_settings
 
 environ.Env.read_env(ENV_FILE)
 
@@ -44,5 +44,7 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool(
 )
 SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 
-# Email settings must be resolved after .env is loaded.
+# Settings that read .env must be resolved after .env is loaded.
 globals().update(email_settings(env))
+globals().update(celery_settings(env))
+globals().update(execution_settings(env))

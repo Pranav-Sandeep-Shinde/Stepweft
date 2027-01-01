@@ -176,9 +176,9 @@
       </div>
     </div>
     <div class="badges">
-      <span class="badge live"><span class="pulse-dot"></span>ADR-001 → ADR-010</span>
+      <span class="badge live"><span class="pulse-dot"></span>ADR-001 → ADR-011</span>
       <span class="badge">Modular monolith + Celery workers</span>
-      <span class="badge">Updated 2026-12-27</span>
+      <span class="badge">Updated 2027-01-01</span>
     </div>
   </header>
 
@@ -238,7 +238,7 @@
 
   <footer>
     <span>Stepweft · personal learning project · ADRs in docs/adr/</span>
-    <span>Next increments: isolated email worker (email queue) · Channels live updates · hosted deployment</span>
+    <span>Next increments: version-pinned runs (ADR next) · per-node retries & idempotency · isolated email worker</span>
   </footer>
 </div>
 
@@ -267,7 +267,7 @@ const NODES = [
   {
     id: "spa", x: 42, y: 110, w: 234, h: 300, accent: COLORS.blue,
     title: "Browser SPA", sub: "Vite · React · TypeScript",
-    lines: ["React Flow visual editor", "Inspector · JSON config", "TanStack Query + Axios", "CSRF bootstrap", "1s polling while queued/running"],
+    lines: ["React Flow visual editor", "Inspector · JSON config", "TanStack Query + Axios", "CSRF bootstrap", "1s run / 2s list polling while active"],
     chips: ["Run now", "Snapshots", "Runs tab"],
     tag: "CLIENT", adr: "ADR-005, ADR-006",
     detail: "Single-page application served by Vite in development. Uses session authentication and bootstraps CSRF from /api/v1/identity/csrf/. Auto-saves unsaved graph edits before Run now because execution reads the persisted graph."
@@ -284,9 +284,9 @@ const NODES = [
     id: "api", x: 338, y: 110, w: 328, h: 452, accent: COLORS.blue,
     title: "Django API", sub: "Modular monolith · DRF",
     lines: ["identity  ·  auth / csrf / seed_admin", "organizations  ·  tenants + RBAC", "workflows  ·  CRUD / graph / snapshots", "executions  ·  trigger / history / tasks", "health · notifications"],
-    chips: ["transaction.atomic()", "on_commit dispatch", "Broker pre-flight → 503"],
-    tag: "APPLICATION", adr: "ADR-001, ADR-003, ADR-008",
-    detail: "One Django application organized into bounded modules rather than separate microservices. Graph saves are atomic full replacements; runs are persisted as 'queued' before dispatch. If Redis is unreachable, the API returns HTTP 503 with no orphan execution row."
+    chips: ["Graph validation", "on_commit dispatch", "Broker pre-flight → 503"],
+    tag: "APPLICATION", adr: "ADR-001, ADR-003, ADR-008, ADR-011",
+    detail: "One Django application organized into bounded modules. Graph saves are atomic full replacements guarded by backend graph validation (ADR-011). Runs validate the persisted graph and pre-flight Redis before creating a 'queued' row (HTTP 503 on broker outage, no orphan row), then dispatch via transaction.on_commit."
   },
   {
     id: "reconciler", x: 338, y: 590, w: 328, h: 200, accent: COLORS.red,
@@ -366,12 +366,12 @@ const EDGES = [
 
 const STEPS = [
   { title: "Trigger from the editor", desc: "Run now auto-saves any unsaved graph edits, then POSTs a manual execution with the run payload.", code: "POST /api/v1/workflows/{id}/executions/", nodes: ["spa", "api"], edges: ["e1"] },
-  { title: "Persist queued in PostgreSQL", desc: "Pre-flight Redis check; create a durable WorkflowExecution row with status='queued' inside the request transaction.", code: "INSERT workflow_executions (status='queued')", nodes: ["api", "pg"], edges: ["e2"] },
+  { title: "Validate & persist queued in Postgres", desc: "Validate graph and pre-flight Redis; create a durable WorkflowExecution row with status='queued' inside the request transaction.", code: "validate_graph() → INSERT workflow_executions ('queued')", nodes: ["api", "pg"], edges: ["e2"] },
   { title: "Publish after commit", desc: "Only after the DB transaction commits, dispatch the Celery task to the workflows queue in Redis.", code: "transaction.on_commit → stepweft.run_workflow_execution(uuid)", nodes: ["api", "redis"], edges: ["e3"] },
   { title: "Worker claims the row", desc: "The worker consumes the message and atomically claims queued → running, so redelivery cannot run a graph twice.", code: "UPDATE ... WHERE status='queued' RETURNING id", nodes: ["redis", "worker"], edges: ["e4", "e5"] },
   { title: "Execute the saved graph", desc: "Nodes run in order: manual_trigger, http_request, condition, email_send. Templates resolve from input and prior outputs; secrets stay server-side.", code: "{{input.name}} · {{last.body.title}}", nodes: ["worker", "outbound"], edges: ["e6"] },
   { title: "Write durable results", desc: "Per-node inputs, outputs, errors, timing, and final status are written to PostgreSQL. Email is captured locally or sent via SMTP.", code: "status='succeeded' · node_executions[]", nodes: ["worker", "pg"], edges: ["e5", "e2"] },
-  { title: "Editor polls and renders", desc: "While queued or running, the UI polls every 1s and shows status, node outputs, and the run history.", code: "GET /api/v1/executions/{id}/ → Succeeded", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
+  { title: "Editor polls and renders", desc: "While queued or running, the UI polls the selected run every 1s (and the runs list every 2s) until a terminal status.", code: "GET .../executions/{id}/ → succeeded", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
 ];
 
 const RECOVERY_STEPS = [

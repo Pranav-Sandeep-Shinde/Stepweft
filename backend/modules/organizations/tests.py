@@ -56,7 +56,7 @@ with patch.object(environ.Env, "read_env", side_effect=AssertionError(".env load
 
 assert database["ENGINE"] == "django.db.backends.sqlite3"
 assert database["NAME"] == ":memory:"
-assert secret_key == "flowforge-test-only-secret-do-not-use-outside-tests"
+assert secret_key == "stepweft-test-only-secret-do-not-use-outside-tests"
 print("isolated test settings verified")
 """
 
@@ -128,7 +128,7 @@ with patch.object(environ.Env, "read_env"):
     from django.conf import settings
 
     assert settings.DEBUG is False
-    assert settings.ALLOWED_HOSTS == ["flowforge.example.test"]
+    assert settings.ALLOWED_HOSTS == ["stepweft.example.test"]
     assert settings.SECRET_KEY == "production-test-secret"
     assert settings.DATABASES["default"]["NAME"] == "production_test"
     assert settings.DATABASES["default"]["CONN_MAX_AGE"] == 600
@@ -145,7 +145,7 @@ print("production settings isolated probe passed")
             {
                 "DATABASE_URL": "postgresql://localhost/production_test",
                 "SECRET_KEY": "production-test-secret",
-                "ALLOWED_HOSTS": "flowforge.example.test",
+                "ALLOWED_HOSTS": "stepweft.example.test",
             },
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
@@ -190,7 +190,7 @@ with patch.object(environ.Env, "read_env"):
 
     def test_manage_py_recognizes_test_command_after_global_options(self):
         manage_path = Path(__file__).resolve().parents[2] / "manage.py"
-        spec = importlib.util.spec_from_file_location("flowforge_manage", manage_path)
+        spec = importlib.util.spec_from_file_location("stepweft_manage", manage_path)
         manage = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manage)
 
@@ -215,7 +215,7 @@ with patch.object(environ.Env, "read_env"):
 
     def test_manage_py_rejects_local_settings_for_test_command(self):
         manage_path = Path(__file__).resolve().parents[2] / "manage.py"
-        spec = importlib.util.spec_from_file_location("flowforge_manage", manage_path)
+        spec = importlib.util.spec_from_file_location("stepweft_manage", manage_path)
         manage = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manage)
 
@@ -231,7 +231,7 @@ with patch.object(environ.Env, "read_env"):
         values = {
             "SECRET_KEY": "settings-test-secret",
             "DATABASE_URL": "postgresql://localhost/runtime_test",
-            "ALLOWED_HOSTS": "flowforge.example.test",
+            "ALLOWED_HOSTS": "stepweft.example.test",
         }
         with patch.dict(os.environ, values, clear=True):
             with patch.object(environ.Env, "read_env"):
@@ -240,7 +240,7 @@ with patch.object(environ.Env, "read_env"):
                 )
 
         self.assertFalse(production.DEBUG)
-        self.assertEqual(production.ALLOWED_HOSTS, ["flowforge.example.test"])
+        self.assertEqual(production.ALLOWED_HOSTS, ["stepweft.example.test"])
         self.assertTrue(production.SECURE_SSL_REDIRECT)
         self.assertTrue(production.SESSION_COOKIE_SECURE)
         self.assertTrue(production.CSRF_COOKIE_SECURE)

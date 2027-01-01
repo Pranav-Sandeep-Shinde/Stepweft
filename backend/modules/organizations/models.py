@@ -5,7 +5,7 @@ from django.db import models
 
 class Organization(models.Model):
     """
-    Represents a workspace in FlowForge.
+    Represents a workspace in Stepweft.
 
     An organization owns workflows and provides the boundary
     for isolating data between different customers.

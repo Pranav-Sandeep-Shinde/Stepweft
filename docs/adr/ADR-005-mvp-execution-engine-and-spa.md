@@ -15,7 +15,7 @@ Builds on:
 
 ## Context
 
-After ADR-004, FlowForge had tenant-scoped org/workflow/snapshot APIs, session
+After ADR-004, Stepweft had tenant-scoped org/workflow/snapshot APIs, session
 identity endpoints, and centralized RBAC. The product still lacked a usable
 end-to-end MVP: there was no execution engine, no run history API, and no
 frontend for the first sprint.
@@ -83,7 +83,7 @@ run a workflow manually, and inspect execution results.
 
 ## Consequences
 
-- FlowForge now has a demonstrable first-sprint product path: auth -> workspace
+- Stepweft now has a demonstrable first-sprint product path: auth -> workspace
   -> workflow graph -> snapshot -> run -> inspect result.
 - Execution is synchronous and limited to a small node set; long-running or
   external-heavy workflows will need queue-based execution and better isolation.

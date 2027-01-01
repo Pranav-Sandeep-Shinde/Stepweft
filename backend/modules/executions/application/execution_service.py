@@ -59,7 +59,7 @@ class ExecutionService:
             raise InvalidExecutionRequest("Workflow has no nodes to execute.")
         self._validate_execution_graph(nodes, edges)
 
-        should_run_async = getattr(settings, "FLOWFORGE_ASYNC_EXECUTIONS", False) if run_async is None else run_async
+        should_run_async = getattr(settings, "STEPWEFT_ASYNC_EXECUTIONS", False) if run_async is None else run_async
         if should_run_async and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
             self._ensure_broker_available()
 

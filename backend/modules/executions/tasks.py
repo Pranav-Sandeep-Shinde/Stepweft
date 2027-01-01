@@ -5,7 +5,7 @@ from celery import shared_task
 from .application.exceptions import ExecutionNotFound
 
 
-@shared_task(name="flowforge.run_workflow_execution")
+@shared_task(name="stepweft.run_workflow_execution")
 def run_workflow_execution(execution_id):
     """Execute a persisted WorkflowExecution in a Celery worker.
 

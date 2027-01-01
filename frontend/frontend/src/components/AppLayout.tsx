@@ -28,7 +28,7 @@ export function AppLayout() {
       <div className="auth-shell">
         <div className="auth-visual" />
         <div className="auth-form-side">
-          <div className="loading-inline"><span className="spinner" /> Loading FlowForge…</div>
+          <div className="loading-inline"><span className="spinner" /> Loading Stepweft…</div>
         </div>
       </div>
     );
@@ -49,9 +49,9 @@ export function AppLayout() {
     <div className="app-shell">
       {menuOpen && <div className="sidebar-scrim" onClick={() => setMenuOpen(false)} />}
       <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
-        <Link to="/" className="brand" aria-label="FlowForge home">
+        <Link to="/" className="brand" aria-label="Stepweft home">
           <span className="brand-mark"><Icon name="bolt" size={19} /></span>
-          <span className="brand-word">FlowForge <span className="brand-beta">MVP</span></span>
+          <span className="brand-word">Stepweft <span className="brand-beta">MVP</span></span>
         </Link>
 
         <div>
@@ -131,7 +131,7 @@ export function AppLayout() {
           </button>
           <Link to="/" className="mobile-brand">
             <span className="brand-mark"><Icon name="bolt" size={15} /></span>
-            FlowForge
+            Stepweft
           </Link>
           <span className={`avatar avatar-sm tone-${toneFor(me.data.username)}`}>{initials(me.data.username)}</span>
         </div>

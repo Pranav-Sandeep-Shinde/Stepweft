@@ -59,7 +59,7 @@ export default function LoginPage() {
         <div className="auth-visual-inner">
           <div className="auth-brand">
             <span className="brand-mark"><Icon name="bolt" size={20} /></span>
-            <span className="brand-word">FlowForge <span className="brand-beta">MVP</span></span>
+            <span className="brand-word">Stepweft <span className="brand-beta">MVP</span></span>
           </div>
 
           <div>
@@ -108,7 +108,7 @@ export default function LoginPage() {
         <div className="auth-card">
           <div className="auth-mobile-brand">
             <span className="brand-mark" style={{ background: 'linear-gradient(140deg,#7c93ff,#4f6df5 55%,#384fc9)' }}><Icon name="bolt" size={17} color="#fff" /></span>
-            <span style={{ fontWeight: 800, fontSize: 18 }}>FlowForge</span>
+            <span style={{ fontWeight: 800, fontSize: 18 }}>Stepweft</span>
           </div>
 
           <div className="eyebrow">{mode === 'login' ? 'Welcome back' : 'Start building'}</div>
