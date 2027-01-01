@@ -12,3 +12,7 @@ class ExecutionAccessDenied(ExecutionDomainError):
 
 class InvalidExecutionRequest(ExecutionDomainError):
     pass
+
+
+class ExecutionQueueUnavailable(ExecutionDomainError):
+    pass

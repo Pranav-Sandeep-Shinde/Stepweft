@@ -7,6 +7,7 @@ from modules.executions.application.execution_service import ExecutionService
 from modules.executions.application.exceptions import (
     ExecutionAccessDenied,
     ExecutionNotFound,
+    ExecutionQueueUnavailable,
     InvalidExecutionRequest,
 )
 from modules.organizations.api.permissions import IsOrganizationMember
@@ -32,6 +33,11 @@ class ExecutionAPIView(APIView):
         elif isinstance(exc, InvalidExecutionRequest):
             from rest_framework.exceptions import ValidationError
             exc = ValidationError({"detail": str(exc)})
+        elif isinstance(exc, ExecutionQueueUnavailable):
+            from rest_framework.exceptions import APIException
+            response_exc = APIException(str(exc))
+            response_exc.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            exc = response_exc
         return super().handle_exception(exc)
 
 

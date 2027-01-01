@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stepweft — Interactive Architecture</title>
+<style>
+  :root {
+    --bg: #070b16;
+    --bg-2: #0d1426;
+    --panel: rgba(17, 25, 44, 0.82);
+    --panel-solid: #11192c;
+    --stroke: rgba(120, 150, 205, 0.22);
+    --stroke-bright: rgba(120, 170, 240, 0.55);
+    --text: #e9eefb;
+    --muted: #93a4c4;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --violet: #c084fc;
+    --red: #fb7185;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+    --sans: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 600px at 10% -10%, rgba(52, 211, 153, 0.10), transparent 60%),
+      radial-gradient(900px 600px at 95% 0%, rgba(96, 165, 250, 0.12), transparent 60%),
+      radial-gradient(700px 500px at 60% 100%, rgba(192, 132, 252, 0.08), transparent 60%),
+      linear-gradient(180deg, var(--bg), var(--bg-2));
+    overflow-x: hidden;
+  }
+  .ambient {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background-image: linear-gradient(rgba(130, 160, 210, 0.045) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(130, 160, 210, 0.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: radial-gradient(ellipse at 50% 40%, black, transparent 85%);
+  }
+  .wrap { position: relative; z-index: 1; max-width: 1560px; margin: 0 auto; padding: 28px 28px 56px; }
+
+  header.hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+  .brand-line { display: flex; align-items: center; gap: 14px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: none;
+    background: linear-gradient(135deg, #34d399, #60a5fa 65%, #c084fc);
+    display: grid; place-items: center; box-shadow: 0 0 32px rgba(52, 211, 153, .32);
+  }
+  .logo svg { width: 24px; height: 24px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -.03em; font-weight: 750; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font: 600 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+    padding: 8px 11px; border-radius: 999px; border: 1px solid var(--stroke);
+    background: rgba(20, 30, 52, .7); color: #c6d4ee;
+  }
+  .badge.live { border-color: rgba(52,211,153,.45); color: #8ff0cb; box-shadow: 0 0 20px rgba(52,211,153,.10); }
+  .pulse-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 7px; box-shadow: 0 0 10px var(--green); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 12px 16px; border-radius: 16px; border: 1px solid var(--stroke);
+    background: var(--panel); backdrop-filter: blur(12px); margin-bottom: 16px;
+  }
+  button, select {
+    font: 600 12px/1 var(--sans); color: var(--text); cursor: pointer;
+    background: rgba(36, 50, 82, .8); border: 1px solid var(--stroke-bright);
+    border-radius: 10px; padding: 10px 14px; transition: .18s ease;
+  }
+  button:hover, select:hover { background: rgba(52, 72, 116, .9); border-color: var(--blue); transform: translateY(-1px); }
+  button.primary { background: linear-gradient(135deg, rgba(52,211,153,.22), rgba(96,165,250,.22)); border-color: rgba(52,211,153,.55); color: #d7fff0; }
+  button.mode-on { background: rgba(251, 113, 133, .18); border-color: rgba(251,113,133,.55); color: #ffd4dc; }
+  select { appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, #9fb2d4 50%), linear-gradient(135deg, #9fb2d4 50%, transparent 50%); background-position: calc(100% - 15px) 15px, calc(100% - 10px) 15px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+  .toolbar .spacer { flex: 1; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font: 500 11px var(--mono); color: var(--muted); }
+  .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+
+  .stage-shell {
+    border: 1px solid var(--stroke); border-radius: 20px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(14, 21, 38, .92), rgba(9, 14, 27, .96));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .stage-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 11px 18px; border-bottom: 1px solid var(--stroke);
+    background: rgba(24, 34, 58, .55); font: 600 11px var(--mono); color: var(--muted); letter-spacing: .05em;
+  }
+  .stage-head .win-dots { display: flex; gap: 6px; }
+  .stage-head .win-dots span { width: 9px; height: 9px; border-radius: 50%; background: #ef5d5d; }
+  .stage-head .win-dots span:nth-child(2) { background: #f5be4a; }
+  .stage-head .win-dots span:nth-child(3) { background: #52cc80; }
+  .canvas-frame { position: relative; width: 100%; }
+  svg#diagram { display: block; width: 100%; height: auto; }
+
+  /* SVG visual language */
+  .lane-label { font: 600 11px var(--mono); letter-spacing: .16em; fill: #6f84a8; text-transform: uppercase; }
+  .lane-line { stroke: rgba(120, 150, 205, .12); stroke-dasharray: 4 8; stroke-width: 1; }
+  .node-card { fill: rgba(18, 27, 48, .92); stroke: rgba(120, 150, 205, .26); stroke-width: 1.3; transition: stroke .35s, filter .35s; }
+  .node-card.active { stroke: var(--node-accent, var(--green)); filter: drop-shadow(0 0 16px var(--node-glow, rgba(52,211,153,.35))); }
+  .node:hover .node-card { stroke: var(--node-accent, var(--blue)); }
+  .node { cursor: pointer; }
+  .node-top { height: 5px; fill: var(--node-accent, var(--blue)); opacity: .9; }
+  .node-title { font: 700 17px var(--sans); fill: #f2f6ff; }
+  .node-sub { font: 500 11.5px var(--mono); fill: #8ea3c7; }
+  .node-line { font: 500 12px var(--sans); fill: #c5d2e9; }
+  .node-chip { fill: rgba(96, 165, 250, .10); stroke: rgba(96, 165, 250, .25); stroke-width: 1; }
+  .node-chip-text { font: 600 10.5px var(--mono); fill: #b9d4ff; }
+  .node-badge { font: 700 10px var(--mono); letter-spacing: .06em; }
+
+  .edge { fill: none; stroke-width: 1.8; opacity: .38; transition: opacity .3s, stroke-width .3s; }
+  .edge.hot { opacity: .95; stroke-width: 2.6; }
+  .edge.dashed { stroke-dasharray: 6 6; }
+  .edge-label { font: 600 10px var(--mono); fill: #8da2c5; opacity: .72; transition: opacity .3s, fill .3s; }
+  .edge-label.hot { fill: #e8f1ff; opacity: 1; }
+  .particle { pointer-events: none; filter: drop-shadow(0 0 6px currentColor); }
+  .flow-tag { font: 600 9.5px var(--mono); letter-spacing: .08em; }
+
+  .bottom {
+    display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, .8fr); gap: 16px; margin-top: 16px;
+  }
+  .card {
+    border: 1px solid var(--stroke); border-radius: 18px; padding: 18px 20px;
+    background: var(--panel); backdrop-filter: blur(12px);
+  }
+  .card h2 { margin: 0 0 12px; font: 700 13px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: #b8c9e8; }
+  .steps { display: flex; flex-direction: column; gap: 8px; }
+  .step {
+    display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 12px;
+    border: 1px solid transparent; background: rgba(255,255,255,.02); cursor: pointer;
+    transition: .2s ease;
+  }
+  .step:hover { background: rgba(96, 165, 250, .07); }
+  .step.current { border-color: rgba(52,211,153,.48); background: rgba(52,211,153,.08); box-shadow: 0 0 24px rgba(52,211,153,.07); }
+  .step-num {
+    flex: none; width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center;
+    font: 700 11px var(--mono); background: rgba(96,165,250,.14); color: var(--blue);
+  }
+  .step.current .step-num { background: rgba(52,211,153,.22); color: #8ff0cb; }
+  .step-body { min-width: 0; }
+  .step-title { font-size: 13px; font-weight: 650; color: #e8effc; }
+  .step-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+  .step-code { font: 500 10.5px var(--mono); color: #8ad8ff; margin-top: 4px; word-break: break-word; }
+
+  .detail-empty { color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .detail-tag { display: inline-block; font: 600 10px var(--mono); padding: 4px 8px; border-radius: 6px; background: rgba(96,165,250,.12); color: #b9d4ff; margin-bottom: 10px; }
+  .detail-title { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+  .detail-text { font-size: 12.5px; color: #bdcbe4; line-height: 1.6; margin: 0 0 12px; }
+  .detail-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .detail-list li::marker { color: var(--green); }
+  .detail-adr { margin-top: 12px; font: 600 10.5px var(--mono); color: #8ad8ff; }
+
+  footer { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; color: #6f84a8; font: 500 11px var(--mono); }
+  @media (max-width: 980px) { .bottom { grid-template-columns: 1fr; } h1 { font-size: 24px; } }
+  @media (prefers-reduced-motion: reduce) { .pulse-dot { animation: none; } }
+</style>
+</head>
+<body>
+<div class="ambient"></div>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="brand-line">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#07111f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h6M10 7v5M10 12h5M15 12v5M15 17h5"/><circle cx="4" cy="7" r="2"/><circle cx="20" cy="17" r="2"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Stepweft — System Architecture</h1>
+        <p class="sub">Interactive execution walkthrough · durable state in PostgreSQL, work queue in Redis</p>
+      </div>
+    </div>
+    <div class="badges">
+      <span class="badge live"><span class="pulse-dot"></span>ADR-001 → ADR-010</span>
+      <span class="badge">Modular monolith + Celery workers</span>
+      <span class="badge">Updated 2026-12-27</span>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <button id="playBtn" class="primary">⏸ Pause</button>
+    <button id="prevBtn">← Prev</button>
+    <button id="nextBtn">Next →</button>
+    <button id="recoveryBtn">⚡ Recovery scenario</button>
+    <select id="speed" aria-label="Animation speed">
+      <option value="1">Speed 1×</option>
+      <option value="1.6">Speed 1.6×</option>
+      <option value="0.6">Speed 0.6×</option>
+    </select>
+    <span class="spacer"></span>
+    <div class="legend">
+      <span><i style="background:#60a5fa"></i>HTTP / API</span>
+      <span><i style="background:#34d399"></i>Postgres state</span>
+      <span><i style="background:#fbbf24"></i>Redis broker</span>
+      <span><i style="background:#c084fc"></i>Outbound work</span>
+    </div>
+  </div>
+
+  <div class="stage-shell">
+    <div class="stage-head">
+      <div class="win-dots"><span></span><span></span><span></span></div>
+      <span>stepweft · architecture map · click any component for details</span>
+      <span id="modeLabel">NORMAL RUN</span>
+    </div>
+    <div class="canvas-frame">
+      <svg id="diagram" viewBox="0 0 1500 840" role="img" aria-label="Stepweft animated system architecture diagram">
+        <defs>
+          <filter id="glow-blue"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#60a5fa"/></marker>
+          <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#34d399"/></marker>
+          <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#fbbf24"/></marker>
+          <marker id="arrow-violet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#c084fc"/></marker>
+          <linearGradient id="laneGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#60a5fa" stop-opacity=".35"/><stop offset="1" stop-color="#34d399" stop-opacity=".05"/></linearGradient>
+        </defs>
+        <g id="lanes"></g>
+        <g id="edges"></g>
+        <g id="particles"></g>
+        <g id="nodes"></g>
+      </svg>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="card">
+      <h2>Execution timeline</h2>
+      <div class="steps" id="steps"></div>
+    </div>
+    <div class="card">
+      <h2>Component inspector</h2>
+      <div id="detail"><p class="detail-empty">Click any component in the diagram to see its responsibilities, technology, and the ADR behind it.</p></div>
+    </div>
+  </div>
+
+  <footer>
+    <span>Stepweft · personal learning project · ADRs in docs/adr/</span>
+    <span>Next increments: isolated email worker (email queue) · Channels live updates · hosted deployment</span>
+  </footer>
+</div>
+
+<script>
+/* ============================================================================
+   DATA-DRIVEN ARCHITECTURE MODEL
+   To update this diagram as Stepweft evolves, edit NODES, EDGES, and STEPS.
+   Coordinates use the SVG viewBox 1500 x 840.
+   ============================================================================ */
+const COLORS = {
+  blue:   "#60a5fa",
+  green:  "#34d399",
+  amber:  "#fbbf24",
+  violet: "#c084fc",
+  red:    "#fb7185"
+};
+
+const LANES = [
+  { label: "01 / Client",     x: 28,  y: 44, w: 262, h: 752 },
+  { label: "02 / Application",x: 324, y: 44, w: 356, h: 752 },
+  { label: "03 / State & broker", x: 714, y: 44, w: 326, h: 752 },
+  { label: "04 / Workers & outbound", x: 1074, y: 44, w: 398, h: 752 }
+];
+
+const NODES = [
+  {
+    id: "spa", x: 42, y: 110, w: 234, h: 300, accent: COLORS.blue,
+    title: "Browser SPA", sub: "Vite · React · TypeScript",
+    lines: ["React Flow visual editor", "Inspector · JSON config", "TanStack Query + Axios", "CSRF bootstrap", "1s polling while queued/running"],
+    chips: ["Run now", "Snapshots", "Runs tab"],
+    tag: "CLIENT", adr: "ADR-005, ADR-006",
+    detail: "Single-page application served by Vite in development. Uses session authentication and bootstraps CSRF from /api/v1/identity/csrf/. Auto-saves unsaved graph edits before Run now because execution reads the persisted graph."
+  },
+  {
+    id: "session", x: 42, y: 444, w: 234, h: 180, accent: COLORS.blue,
+    title: "Session + CSRF", sub: "DjangoSession + DRF",
+    lines: ["IsAuthenticated", "IsOrgMember / role checks", "Tenant scoping on every call"],
+    chips: [],
+    tag: "SECURITY", adr: "ADR-004",
+    detail: "Django session cookies with DRF SessionAuthentication. All mutating endpoints require CSRF and organization membership; owner/admin/member roles are enforced on every mutation."
+  },
+  {
+    id: "api", x: 338, y: 110, w: 328, h: 452, accent: COLORS.blue,
+    title: "Django API", sub: "Modular monolith · DRF",
+    lines: ["identity  ·  auth / csrf / seed_admin", "organizations  ·  tenants + RBAC", "workflows  ·  CRUD / graph / snapshots", "executions  ·  trigger / history / tasks", "health · notifications"],
+    chips: ["transaction.atomic()", "on_commit dispatch", "Broker pre-flight → 503"],
+    tag: "APPLICATION", adr: "ADR-001, ADR-003, ADR-008",
+    detail: "One Django application organized into bounded modules rather than separate microservices. Graph saves are atomic full replacements; runs are persisted as 'queued' before dispatch. If Redis is unreachable, the API returns HTTP 503 with no orphan execution row."
+  },
+  {
+    id: "reconciler", x: 338, y: 590, w: 328, h: 200, accent: COLORS.red,
+    title: "Stale-queue reconciler", sub: "worker_ready + CLI",
+    lines: ["Scans queued older than TTL (300s)", "Re-dispatches up to 3 attempts", "Then fails with explicit error"],
+    chips: ["reconcile_executions --loop"],
+    tag: "RECOVERY", adr: "ADR-009",
+    detail: "PostgreSQL heals its own state if a Redis message is lost. Each pass locks rows with select_for_update, increments enqueue_attempts atomically, and re-publishes the task; worker-side atomic claiming keeps redelivery idempotent."
+  },
+  {
+    id: "pg", x: 728, y: 110, w: 298, h: 268, accent: COLORS.green,
+    title: "PostgreSQL", sub: "SOURCE OF TRUTH",
+    lines: ["organizations · memberships", "workflows · nodes · edges", "workflow_snapshots (versioned JSON)", "workflow_executions (status, error)", "node_executions (I/O, timing)"],
+    chips: ["Durable audit trail"],
+    tag: "DATABASE", adr: "ADR-002, ADR-004, ADR-008",
+    detail: "Authoritative store for tenants, graphs, snapshots, and every execution's status and per-node outputs. Redis can restart without losing run history. Status transitions use atomic UPDATE ... WHERE status='queued' for idempotency."
+  },
+  {
+    id: "redis", x: 728, y: 406, w: 298, h: 238, accent: COLORS.amber,
+    title: "Redis", sub: "TRANSPORT ONLY",
+    lines: ["db 0 · broker", "  workflows queue", "  email queue (reserved)", "db 1 · Celery result backend"],
+    chips: ["Not source of truth"],
+    tag: "BROKER", adr: "ADR-008",
+    detail: "Carries Celery task messages, not authoritative state. Only the execution UUID travels through Redis; the worker loads the graph and writes results to PostgreSQL. A staleness reconciler recovers from broker message loss."
+  },
+  {
+    id: "worker", x: 1088, y: 110, w: 368, h: 330, accent: COLORS.violet,
+    title: "Celery worker", sub: "-A config worker -Q workflows",
+    lines: ["Task: stepweft.run_workflow_execution", "Atomic claim: queued → running", "Engine nodes:", "  manual_trigger · http_request", "  condition · email_send"],
+    chips: ["acks_late", "idempotent redelivery"],
+    tag: "EXECUTION", adr: "ADR-005, ADR-007, ADR-008",
+    detail: "Dedicated worker process consuming the workflows queue. Claims the Postgres execution row atomically, executes the saved graph node by node with {{path}} templating, and persists per-node inputs, outputs, errors, and timing."
+  },
+  {
+    id: "outbound", x: 1088, y: 468, w: 368, h: 290, accent: COLORS.violet,
+    title: "Outbound integrations", sub: "Server-side only",
+    lines: ["Email backend:", "  local file capture (.emails/)", "  or SMTP via environment config", "External HTTP APIs", "No SMTP credentials in graph JSON"],
+    chips: ["{{input.name}} templates", "Email queue planned"],
+    tag: "INTEGRATIONS", adr: "ADR-007",
+    detail: "Email delivery is a first-class email_send node using Django EmailMultiAlternatives. Credentials stay in server configuration and never enter graph JSON or run output. An isolated email worker on the reserved 'email' queue is the next increment."
+  }
+];
+
+/* from / to are node ids; d is an SVG cubic path; steps lists when the edge is active */
+const EDGES = [
+  { id: "e1", from: "spa", to: "api", color: COLORS.blue,
+    d: "M 276 250 C 305 250, 310 250, 338 250", label: "POST /runs", lx: 307, ly: 236,
+    steps: [0, 6], recoverySteps: [] },
+  { id: "e2", from: "api", to: "pg", color: COLORS.green,
+    d: "M 666 205 C 695 205, 700 205, 728 205", label: "queued row", lx: 697, ly: 191,
+    steps: [1, 5], recoverySteps: [0] },
+  { id: "e3", from: "api", to: "redis", color: COLORS.amber,
+    d: "M 666 445 C 695 445, 700 500, 728 500", label: "on_commit", lx: 697, ly: 474,
+    steps: [2], recoverySteps: [] },
+  { id: "e4", from: "redis", to: "worker", color: COLORS.amber,
+    d: "M 1026 490 C 1050 490, 1060 300, 1088 275", label: "workflows queue", lx: 1046, ly: 386,
+    steps: [3], recoverySteps: [2] },
+  { id: "e5", from: "worker", to: "pg", color: COLORS.green,
+    d: "M 1088 175 C 1050 175, 1050 175, 1026 175", label: "claim + results", lx: 1057, ly: 160,
+    steps: [4, 5], recoverySteps: [] },
+  { id: "e6", from: "worker", to: "outbound", color: COLORS.violet,
+    d: "M 1272 440 L 1272 468", label: "", lx: 1285, ly: 456,
+    steps: [4], recoverySteps: [] },
+  { id: "e7", from: "pg", to: "api", color: COLORS.green,
+    d: "M 728 330 C 700 330, 695 360, 666 360", label: "status / outputs", lx: 697, ly: 350,
+    steps: [6], recoverySteps: [] },
+  { id: "e8", from: "api", to: "spa", color: COLORS.blue,
+    d: "M 338 400 C 310 400, 305 400, 276 400", label: "poll", lx: 307, ly: 388,
+    steps: [6], recoverySteps: [] },
+  { id: "e9", from: "reconciler", to: "pg", color: COLORS.green, dashed: true,
+    d: "M 666 625 C 695 625, 700 330, 728 330", label: "scan stale", lx: 694, ly: 520,
+    steps: [], recoverySteps: [0, 3] },
+  { id: "e10", from: "reconciler", to: "redis", color: COLORS.amber, dashed: true,
+    d: "M 666 705 C 695 705, 700 600, 728 600", label: "re-dispatch", lx: 697, ly: 655,
+    steps: [], recoverySteps: [2] }
+];
+
+const STEPS = [
+  { title: "Trigger from the editor", desc: "Run now auto-saves any unsaved graph edits, then POSTs a manual execution with the run payload.", code: "POST /api/v1/workflows/{id}/executions/", nodes: ["spa", "api"], edges: ["e1"] },
+  { title: "Persist queued in PostgreSQL", desc: "Pre-flight Redis check; create a durable WorkflowExecution row with status='queued' inside the request transaction.", code: "INSERT workflow_executions (status='queued')", nodes: ["api", "pg"], edges: ["e2"] },
+  { title: "Publish after commit", desc: "Only after the DB transaction commits, dispatch the Celery task to the workflows queue in Redis.", code: "transaction.on_commit → stepweft.run_workflow_execution(uuid)", nodes: ["api", "redis"], edges: ["e3"] },
+  { title: "Worker claims the row", desc: "The worker consumes the message and atomically claims queued → running, so redelivery cannot run a graph twice.", code: "UPDATE ... WHERE status='queued' RETURNING id", nodes: ["redis", "worker"], edges: ["e4", "e5"] },
+  { title: "Execute the saved graph", desc: "Nodes run in order: manual_trigger, http_request, condition, email_send. Templates resolve from input and prior outputs; secrets stay server-side.", code: "{{input.name}} · {{last.body.title}}", nodes: ["worker", "outbound"], edges: ["e6"] },
+  { title: "Write durable results", desc: "Per-node inputs, outputs, errors, timing, and final status are written to PostgreSQL. Email is captured locally or sent via SMTP.", code: "status='succeeded' · node_executions[]", nodes: ["worker", "pg"], edges: ["e5", "e2"] },
+  { title: "Editor polls and renders", desc: "While queued or running, the UI polls every 1s and shows status, node outputs, and the run history.", code: "GET /api/v1/executions/{id}/ → Succeeded", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
+];
+
+const RECOVERY_STEPS = [
+  { title: "Redis loses a queued message", desc: "Postgres still holds status='queued', created_at older than TTL (300s), enqueue_attempts=1. No worker will ever see the original message.", code: "status='queued' · age > 300s", nodes: ["pg", "redis"], edges: ["e2"] },
+  { title: "Reconciler scans on startup / loop", desc: "worker_ready fires reconcile_stale_executions(); manage.py reconcile_executions --loop --interval 60 covers long-lived workers.", code: "SELECT ... WHERE status='queued' AND created_at < cutoff", nodes: ["reconciler", "pg"], edges: ["e9"] },
+  { title: "Atomic attempt increment + re-dispatch", desc: "Row locked with select_for_update; enqueue_attempts += 1, then the task is published again to Redis.", code: "enqueue_attempts=2 → publish to workflows", nodes: ["reconciler", "redis"], edges: ["e10", "e4"] },
+  { title: "Worker claims idempotently", desc: "The atomic claim ensures that even if the original message reappears, the graph executes exactly once.", code: "UPDATE ... WHERE status='queued'", nodes: ["redis", "worker"], edges: ["e4", "e5"] },
+  { title: "Run finishes or fails cleanly", desc: "Recovered runs complete normally; if attempts reach the cap (3), the reconciler marks them FAILED with an explanatory error instead of retrying forever.", code: "status='succeeded' | status='failed'", nodes: ["worker", "pg"], edges: ["e5"] },
+  { title: "UI shows the true outcome", desc: "No run is stuck in queued forever — the Runs tab displays the final state and error text.", code: "GET /api/v1/executions/{id}/", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
+];
+
+/* ============================================================================
+   RENDERING & ANIMATION ENGINE
+   ============================================================================ */
+const SVG_NS = "http://www.w3.org/2000/svg";
+const el = (name, attrs = {}, text = null) => {
+  const n = document.createElementNS(SVG_NS, name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== null) n.textContent = text;
+  return n;
+};
+const byId = id => NODES.find(n => n.id === id);
+let mode = "normal";          // "normal" | "recovery"
+let stepIndex = 0;
+let playing = true;
+let speed = 1;
+let selectedNode = null;
+const PHASE_MS = 4200;
+let phaseElapsed = 0;
+let lastFrame = performance.now();
+let particles = [];
+
+function activeSteps() { return mode === "normal" ? STEPS : RECOVERY_STEPS; }
+function edgeActive(edge) {
+  const list = mode === "normal" ? edge.steps : edge.recoverySteps;
+  return list.includes(stepIndex);
+}
+
+function buildStatic() {
+  const lanes = document.getElementById("lanes");
+  LANES.forEach(l => {
+    lanes.appendChild(el("rect", { x: l.x, y: l.y, width: l.w, height: l.h, rx: 18,
+      fill: "rgba(255,255,255,.012)", stroke: "rgba(120,150,205,.10)", "stroke-width": 1 }));
+    lanes.appendChild(el("text", { x: l.x + 16, y: l.y + 26, class: "lane-label" }, l.label));
+    lanes.appendChild(el("line", { x1: l.x + 16, y1: l.y + 36, x2: l.x + l.w - 16, y2: l.y + 36, class: "lane-line" }));
+  });
+
+  const edgesG = document.getElementById("edges");
+  EDGES.forEach(e => {
+    const p = el("path", { id: e.id, d: e.d, class: "edge" + (e.dashed ? " dashed" : ""),
+      stroke: e.color, "marker-end": `url(#arrow-${e.color})` });
+    edgesG.appendChild(p);
+    if (e.label) {
+      edgesG.appendChild(el("text", { x: e.lx, y: e.ly, class: "edge-label",
+        "text-anchor": "middle" }, e.label));
+    }
+  });
+
+  const nodesG = document.getElementById("nodes");
+  NODES.forEach(n => {
+    const g = el("g", { class: "node", "data-id": n.id,
+      style: `--node-accent:${n.accent};--node-glow:${n.accent}55` });
+    g.appendChild(el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 16, class: "node-card" }));
+    g.appendChild(el("rect", { x: n.x + 1, y: n.y + 1, width: n.w - 2, height: 5, rx: 2, class: "node-top" }));
+    g.appendChild(el("text", { x: n.x + 18, y: n.y + 32, class: "node-badge", fill: n.accent }, n.tag));
+    g.appendChild(el("text", { x: n.x + 18, y: n.y + 56, class: "node-title" }, n.title));
+    g.appendChild(el("text", { x: n.x + 18, y: n.y + 76, class: "node-sub" }, n.sub));
+    let y = n.y + 104;
+    n.lines.forEach(line => {
+      g.appendChild(el("text", { x: n.x + 18, y, class: "node-line" }, line));
+      y += 22;
+    });
+    // chips along the bottom, measured and wrapped to fit
+    if (n.chips.length) {
+      const maxW = n.w - 32;
+      const rows = [];
+      let row = [], rowW = 0;
+      n.chips.forEach(chip => {
+        const probe = el("text", { x: 0, y: -100, class: "node-chip-text" }, chip);
+        nodesG.appendChild(probe);
+        const w = Math.ceil(probe.getBBox().width) + 20;
+        probe.remove();
+        if (row.length && rowW + w + 8 > maxW) { rows.push(row); row = []; rowW = 0; }
+        row.push({ chip, w });
+        rowW += w + 8;
+      });
+      if (row.length) rows.push(row);
+      let cy = n.y + n.h - (rows.length * 28 + 8);
+      rows.forEach(r => {
+        let cx = n.x + 16;
+        r.forEach(({ chip, w }) => {
+          g.appendChild(el("rect", { x: cx, y: cy, width: w, height: 22, rx: 7, class: "node-chip" }));
+          g.appendChild(el("text", { x: cx + 10, y: cy + 15, class: "node-chip-text" }, chip));
+          cx += w + 8;
+        });
+        cy += 28;
+      });
+    }
+    g.addEventListener("click", () => showDetail(n.id));
+    nodesG.appendChild(g);
+  });
+}
+
+function showDetail(id) {
+  selectedNode = id;
+  const n = byId(id);
+  const box = document.getElementById("detail");
+  box.innerHTML = `<span class="detail-tag" style="color:${n.accent};background:${n.accent}1f">${n.tag}</span>
+    <h3 class="detail-title">${n.title}</h3>
+    <p class="detail-text">${n.detail}</p>
+    <ul class="detail-list">${n.lines.map(l => `<li>${l.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</li>`).join("")}</ul>
+    <div class="detail-adr">DECISIONS · ${n.adr}</div>`;
+  updateHighlight();
+}
+
+function buildStepsList() {
+  const host = document.getElementById("steps");
+  host.innerHTML = "";
+  activeSteps().forEach((s, i) => {
+    const row = document.createElement("div");
+    row.className = "step";
+    row.dataset.index = i;
+    row.innerHTML = `<div class="step-num">${i + 1}</div><div class="step-body">
+      <div class="step-title">${s.title}</div>
+      <div class="step-desc">${s.desc}</div>
+      <div class="step-code">${s.code.replace(/</g,"&lt;").replace(/>/g,"&gt;")}</div></div>`;
+    row.addEventListener("click", () => { stepIndex = i; phaseElapsed = 0; rebuildParticles(); updateHighlight(); });
+    host.appendChild(row);
+  });
+}
+
+function rebuildParticles() {
+  const host = document.getElementById("particles");
+  host.innerHTML = "";
+  particles = [];
+  const s = activeSteps()[stepIndex];
+  s.edges.forEach((edgeId, idx) => {
+    const e = EDGES.find(x => x.id === edgeId);
+    if (!e) return;
+    const path = document.getElementById(e.id);
+    if (!path) return;
+    for (let k = 0; k < 3; k++) {
+      const dot = el("circle", { r: k === 0 ? 4.4 : 3.2, fill: e.color,
+        class: "particle", style: `color:${e.color}`, opacity: 0 });
+      host.appendChild(dot);
+      particles.push({ dot, path, offset: (idx * 0.23 + k / 3) % 1, color: e.color });
+    }
+  });
+}
+
+function updateHighlight() {
+  const s = activeSteps()[stepIndex];
+  document.querySelectorAll(".node").forEach(g => {
+    g.classList.toggle("active", s.nodes.includes(g.dataset.id) || g.dataset.id === selectedNode);
+  });
+  document.querySelectorAll(".edge").forEach(p => p.classList.toggle("hot", s.edges.includes(p.id)));
+  document.querySelectorAll(".edge-label").forEach(t => t.classList.remove("hot"));
+  document.querySelectorAll(".step").forEach((r, i) => r.classList.toggle("current", i === stepIndex));
+  document.getElementById("modeLabel").textContent = mode === "normal" ? "NORMAL RUN" : "RECOVERY SCENARIO";
+}
+
+function tick(now) {
+  const dt = Math.min(64, now - lastFrame);
+  lastFrame = now;
+  if (playing) {
+    phaseElapsed += dt * speed;
+    if (phaseElapsed >= PHASE_MS) {
+      phaseElapsed = 0;
+      stepIndex = (stepIndex + 1) % activeSteps().length;
+      rebuildParticles();
+      updateHighlight();
+    }
+  }
+  const t = phaseElapsed / PHASE_MS;
+  particles.forEach(p => {
+    const frac = (t * 1.35 + p.offset) % 1;
+    const len = p.path.getTotalLength();
+    const pt = p.path.getPointAtLength(frac * len);
+    p.dot.setAttribute("cx", pt.x);
+    p.dot.setAttribute("cy", pt.y);
+    const fade = Math.sin(frac * Math.PI);
+    p.dot.setAttribute("opacity", (playing ? 0.95 : 0.65) * fade);
+  });
+  requestAnimationFrame(tick);
+}
+
+function setMode(next) {
+  mode = next; stepIndex = 0; phaseElapsed = 0;
+  document.getElementById("recoveryBtn").classList.toggle("mode-on", next === "recovery");
+  buildStepsList(); rebuildParticles(); updateHighlight();
+}
+
+document.getElementById("playBtn").addEventListener("click", e => {
+  playing = !playing;
+  e.currentTarget.textContent = playing ? "⏸ Pause" : "▶ Play";
+});
+document.getElementById("prevBtn").addEventListener("click", () => {
+  stepIndex = (stepIndex - 1 + activeSteps().length) % activeSteps().length;
+  phaseElapsed = 0; rebuildParticles(); updateHighlight();
+});
+document.getElementById("nextBtn").addEventListener("click", () => {
+  stepIndex = (stepIndex + 1) % activeSteps().length;
+  phaseElapsed = 0; rebuildParticles(); updateHighlight();
+});
+document.getElementById("recoveryBtn").addEventListener("click", () => setMode(mode === "normal" ? "recovery" : "normal"));
+document.getElementById("speed").addEventListener("change", e => { speed = parseFloat(e.target.value); });
+
+buildStatic();
+setMode("normal");
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

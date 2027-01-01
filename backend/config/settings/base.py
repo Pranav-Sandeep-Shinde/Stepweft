@@ -93,6 +93,26 @@ REST_FRAMEWORK = {
 
 CORS_ALLOW_CREDENTIALS = True
 
+FLOWFORGE_ASYNC_EXECUTIONS = env.bool("FLOWFORGE_ASYNC_EXECUTIONS", default=False)
+FLOWFORGE_EXECUTION_QUEUE_TTL_SECONDS = env.int("FLOWFORGE_EXECUTION_QUEUE_TTL_SECONDS", default=300)
+FLOWFORGE_EXECUTION_MAX_ENQUEUE_ATTEMPTS = env.int("FLOWFORGE_EXECUTION_MAX_ENQUEUE_ATTEMPTS", default=3)
+FLOWFORGE_RECONCILE_ON_STARTUP = env.bool("FLOWFORGE_RECONCILE_ON_STARTUP", default=True)
+
+
+def celery_settings(environment):
+    return {
+        "CELERY_BROKER_URL": environment("CELERY_BROKER_URL", default="redis://127.0.0.1:6379/0"),
+        "CELERY_RESULT_BACKEND": environment("CELERY_RESULT_BACKEND", default="redis://127.0.0.1:6379/1"),
+        "CELERY_TASK_SERIALIZER": "json",
+        "CELERY_RESULT_SERIALIZER": "json",
+        "CELERY_ACCEPT_CONTENT": ["json"],
+        "CELERY_TASK_TRACK_STARTED": True,
+        "CELERY_TASK_TIME_LIMIT": environment.int("CELERY_TASK_TIME_LIMIT", default=300),
+    }
+
+
+globals().update(celery_settings(env))
+
 
 def email_settings(environment):
     """Email delivery settings shared by local, test, and production.

@@ -40,6 +40,7 @@ class WorkflowExecutionSerializer(serializers.ModelSerializer):
             "created_at",
             "started_at",
             "finished_at",
+            "enqueue_attempts",
             "node_executions",
         )
         read_only_fields = fields

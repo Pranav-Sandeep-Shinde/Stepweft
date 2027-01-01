@@ -1,8 +1,10 @@
-import threading
+import logging
 
-from django.db import close_old_connections, transaction
+from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
+from modules.executions import tasks as execution_tasks
 from modules.executions.models import NodeExecution, WorkflowExecution
 from modules.organizations.application.rbac import (
     Role,
@@ -10,10 +12,19 @@ from modules.organizations.application.rbac import (
     require_membership,
     require_role,
 )
+from modules.workflows.application.workflow_graph import GraphValidationError, validate_graph
 from modules.workflows.models import Workflow, WorkflowEdge, WorkflowNode
 
 from .engine import NodeExecutionError, execute_node
-from .exceptions import ExecutionAccessDenied, ExecutionNotFound, InvalidExecutionRequest
+from .exceptions import (
+    ExecutionAccessDenied,
+    ExecutionNotFound,
+    ExecutionQueueUnavailable,
+    InvalidExecutionRequest,
+)
+
+MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
+logger = logging.getLogger(__name__)
 
 MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
 
@@ -35,7 +46,7 @@ class ExecutionService:
             raise ExecutionNotFound("Execution not found.") from exc
 
     @transaction.atomic
-    def trigger_manual(self, user, organization_id, workflow_id, *, input_payload=None, run_async=False):
+    def trigger_manual(self, user, organization_id, workflow_id, *, input_payload=None, run_async=None):
         membership = require_membership(user, organization_id)
         if not can_manage_workflows(membership):
             require_role(membership, MUTATING_ROLES, "Only owners and admins can run workflows.")
@@ -46,6 +57,11 @@ class ExecutionService:
 
         if not nodes:
             raise InvalidExecutionRequest("Workflow has no nodes to execute.")
+        self._validate_execution_graph(nodes, edges)
+
+        should_run_async = getattr(settings, "FLOWFORGE_ASYNC_EXECUTIONS", False) if run_async is None else run_async
+        if should_run_async and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+            self._ensure_broker_available()
 
         execution = WorkflowExecution.objects.create(
             organization_id=organization_id,
@@ -54,37 +70,79 @@ class ExecutionService:
             trigger_type=WorkflowExecution.TriggerType.MANUAL,
             status=WorkflowExecution.Status.QUEUED,
             input_payload=input_payload or {},
+            enqueue_attempts=1 if should_run_async else 0,
         )
 
-        if run_async:
-            transaction.on_commit(lambda: self._start_background_run(execution.pk))
+        if should_run_async:
+            transaction.on_commit(lambda: self._enqueue_execution(execution.pk))
             return execution
 
         self._run(execution, nodes, edges)
         execution.refresh_from_db()
         return execution
 
-    def _start_background_run(self, execution_id):
-        def runner():
-            close_old_connections()
+    def _ensure_broker_available(self):
+        """Fail fast before creating an execution when broker cannot be reached."""
+        try:
+            connection = execution_tasks.run_workflow_execution.app.connection_for_write()
             try:
-                execution = WorkflowExecution.objects.get(pk=execution_id)
-                nodes = list(WorkflowNode.objects.filter(workflow_id=execution.workflow_id))
-                edges = list(
-                    WorkflowEdge.objects.filter(source_node__workflow_id=execution.workflow_id)
-                    .select_related("source_node", "target_node")
-                )
-                self._run(execution, nodes, edges)
+                connection.ensure_connection(max_retries=1, timeout=1)
             finally:
-                close_old_connections()
+                connection.release()
+        except Exception as exc:
+            raise ExecutionQueueUnavailable(
+                "Workflow executions are temporarily unavailable. Please try again."
+            ) from exc
 
-        thread = threading.Thread(target=runner, daemon=True, name=f"wf-exec-{execution_id}")
-        thread.start()
+    def _enqueue_execution(self, execution_id):
+        """Dispatch to Celery after commit; mark queued row failed if dispatch fails."""
+        try:
+            execution_tasks.run_workflow_execution.delay(str(execution_id))
+        except Exception as exc:
+            logger.exception("Failed to enqueue execution %s", execution_id)
+            with transaction.atomic():
+                execution = WorkflowExecution.objects.select_for_update().get(pk=execution_id)
+                if execution.status == WorkflowExecution.Status.QUEUED:
+                    execution.status = WorkflowExecution.Status.FAILED
+                    execution.error = f"Could not queue execution: {exc}"
+                    execution.finished_at = timezone.now()
+                    execution.save(update_fields=["status", "error", "finished_at"])
+
+    def run_execution(self, execution_id):
+        """Claim and run a queued execution. Entry point for Celery workers."""
+        try:
+            execution = WorkflowExecution.objects.get(pk=execution_id)
+        except WorkflowExecution.DoesNotExist as exc:
+            raise ExecutionNotFound("Execution not found.") from exc
+
+        nodes = list(WorkflowNode.objects.filter(workflow_id=execution.workflow_id))
+        edges = list(
+            WorkflowEdge.objects.filter(source_node__workflow_id=execution.workflow_id)
+            .select_related("source_node", "target_node")
+        )
+        return self._run(execution, nodes, edges)
 
     def _run(self, execution: WorkflowExecution, nodes, edges):
+        # Atomic claim prevents duplicate runners (e.g. overlapping async threads)
+        # from executing the same queued row twice.
+        claimed = WorkflowExecution.objects.filter(
+            pk=execution.pk, status=WorkflowExecution.Status.QUEUED
+        ).update(status=WorkflowExecution.Status.RUNNING, started_at=timezone.now())
+        if not claimed:
+            execution.refresh_from_db()
+            return execution
         execution.status = WorkflowExecution.Status.RUNNING
         execution.started_at = timezone.now()
-        execution.save(update_fields=["status", "started_at"])
+
+        try:
+            self._validate_execution_graph(nodes, edges)
+        except InvalidExecutionRequest as exc:
+            execution.status = WorkflowExecution.Status.FAILED
+            execution.error = str(exc)
+            execution.finished_at = timezone.now()
+            execution.output = {}
+            execution.save(update_fields=["status", "error", "finished_at", "output"])
+            return execution
 
         node_by_id = {str(n.pk): n for n in nodes}
         outgoing = {}
@@ -189,6 +247,32 @@ class ExecutionService:
         execution.output = final_output
         execution.save(update_fields=["status", "finished_at", "output"])
         return execution
+
+    @staticmethod
+    def _validate_execution_graph(nodes, edges):
+        payload_nodes = [
+            {
+                "id": str(node.pk),
+                "node_type": node.node_type,
+                "name": node.name,
+                "configuration": node.configuration or {},
+            }
+            for node in nodes
+        ]
+        payload_edges = [
+            {
+                "id": str(edge.pk),
+                "source_node_id": str(edge.source_node_id),
+                "target_node_id": str(edge.target_node_id),
+                "source_handle": edge.source_handle,
+                "target_handle": edge.target_handle,
+            }
+            for edge in edges
+        ]
+        try:
+            validate_graph(payload_nodes, payload_edges)
+        except GraphValidationError as exc:
+            raise InvalidExecutionRequest(str(exc)) from exc
 
     @staticmethod
     def _get_workflow(organization_id, workflow_id):

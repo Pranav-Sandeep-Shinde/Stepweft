@@ -3,7 +3,7 @@
 import environ
 
 from .base import *  # noqa: F403
-from .base import ENV_FILE, email_settings, env
+from .base import ENV_FILE, celery_settings, email_settings, env
 
 environ.Env.read_env(ENV_FILE)
 
@@ -46,5 +46,6 @@ CSRF_TRUSTED_ORIGINS = env.list(
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 
-# Email settings must be resolved after .env is loaded.
+# Settings that read .env must be resolved after .env is loaded.
 globals().update(email_settings(env))
+globals().update(celery_settings(env))

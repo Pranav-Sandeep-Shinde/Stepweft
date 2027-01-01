@@ -11,6 +11,7 @@ from modules.organizations.application.rbac import (
 from modules.workflows.models import Workflow, WorkflowEdge, WorkflowNode, WorkflowSnapshot
 
 from .exceptions import InvalidWorkflowOperation, WorkflowAccessDenied, WorkflowNotFound
+from .workflow_graph import GraphValidationError, validate_graph
 
 MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
 
@@ -96,41 +97,47 @@ class WorkflowService:
         return self._replace_graph(workflow, nodes=nodes, edges=edges)
 
     def _replace_graph(self, workflow, *, nodes, edges):
+        # Preserve legacy behavior: nodes may omit ids; generate stable ids before
+        # validation so edge references and duplicate checks are deterministic.
+        prepared_nodes = []
+        for item in nodes:
+            node = dict(item)
+            if not node.get("id"):
+                node["id"] = str(uuid.uuid4())
+            prepared_nodes.append(node)
+        try:
+            normalized_nodes, normalized_edges = validate_graph(prepared_nodes, edges)
+        except GraphValidationError as exc:
+            raise InvalidWorkflowOperation(str(exc)) from exc
+
         WorkflowEdge.objects.filter(source_node__workflow=workflow).delete()
         WorkflowNode.objects.filter(workflow=workflow).delete()
 
         node_map = {}
-        for item in nodes:
-            node_id = item.get("id")
+        for item in normalized_nodes:
             node = WorkflowNode(
-                id=node_id,
+                id=item.id,
                 workflow=workflow,
-                node_type=item["node_type"],
-                name=item["name"],
-                configuration=item.get("configuration") or {},
-                position_x=item.get("position_x", 0),
-                position_y=item.get("position_y", 0),
+                node_type=item.node_type,
+                name=item.name,
+                configuration=item.configuration,
+                position_x=next((n.get("position_x", 0) for n in nodes if str(n.get("id")) == item.id), 0),
+                position_y=next((n.get("position_y", 0) for n in nodes if str(n.get("id")) == item.id), 0),
             )
             node.full_clean()
             node.save()
             node_map[str(node.pk)] = node
 
         created_edges = []
-        for item in edges:
-            source_id = str(item["source_node_id"])
-            target_id = str(item["target_node_id"])
-            source_node = node_map.get(source_id)
-            target_node = node_map.get(target_id)
-            if source_node is None or target_node is None:
-                raise InvalidWorkflowOperation(
-                    "Edge endpoints must reference nodes in this workflow graph payload."
-                )
+        for item in normalized_edges:
+            source_node = node_map[item.source_node_id]
+            target_node = node_map[item.target_node_id]
             edge = WorkflowEdge(
-                id=item.get("id"),
+                id=item.id,
                 source_node=source_node,
                 target_node=target_node,
-                source_handle=item.get("source_handle", ""),
-                target_handle=item.get("target_handle", ""),
+                source_handle=item.source_handle,
+                target_handle=item.target_handle,
             )
             edge.full_clean()
             edge.save()

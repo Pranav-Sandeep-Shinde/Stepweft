@@ -118,11 +118,21 @@ export default function WorkflowEditorPage() {
   const wf = useQuery({ queryKey: ['workflow', oid, wid], queryFn: () => workflows.get(oid, wid), enabled: !!oid && !!wid });
   const graph = useQuery({ queryKey: ['graph', oid, wid], queryFn: () => workflows.graph(oid, wid), enabled: !!oid && !!wid });
   const snaps = useQuery({ queryKey: ['snapshots', oid, wid], queryFn: () => workflows.snapshots(oid, wid), enabled: !!oid && !!wid });
-  const execs = useQuery({ queryKey: ['executions', oid, wid], queryFn: () => workflows.executions(oid, wid), enabled: !!oid && !!wid });
+  const execs = useQuery({
+    queryKey: ['executions', oid, wid],
+    queryFn: () => workflows.executions(oid, wid),
+    enabled: !!oid && !!wid,
+    refetchInterval: (query) =>
+      (query.state.data || []).some((item) => item.status === 'queued' || item.status === 'running') ? 2000 : false,
+  });
   const execDetail = useQuery({
     queryKey: ['execution', oid, wid, selectedExecId],
     queryFn: () => workflows.execution(oid, wid, selectedExecId as string),
     enabled: !!oid && !!wid && !!selectedExecId,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === 'queued' || status === 'running' ? 1000 : false;
+    },
   });
 
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowNodeData>([]);
@@ -279,6 +289,8 @@ export default function WorkflowEditorPage() {
       setTab('runs');
       if (execution.status === 'succeeded') {
         toast.success('Run succeeded', 'Open the run details to inspect node outputs.');
+      } else if (execution.status === 'queued' || execution.status === 'running') {
+        toast.info('Run queued', 'Waiting for a background worker; results will update automatically.');
       } else {
         toast.error(`Run ${execution.status}`, execution.error || 'Inspect the run details for the failing node.');
       }

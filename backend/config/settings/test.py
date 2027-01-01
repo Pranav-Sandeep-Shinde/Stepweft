@@ -1,4 +1,4 @@
-"""Isolated test settings; no developer or production environment is loaded."""
+﻿"""Isolated test settings; no developer or production environment is loaded."""
 
 from .base import *  # noqa: F403
 
@@ -15,3 +15,8 @@ DATABASES = {
         "NAME": ":memory:",
     }
 }
+
+FLOWFORGE_ASYNC_EXECUTIONS = False
+CELERY_TASK_ALWAYS_EAGER = True
+CELERY_TASK_EAGER_PROPAGATES = True
+FLOWFORGE_RECONCILE_ON_STARTUP = False
