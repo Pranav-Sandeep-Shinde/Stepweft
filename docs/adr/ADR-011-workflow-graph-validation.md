@@ -8,6 +8,9 @@ Backend-Authoritative Workflow Graph Validation
 
 Accepted - implemented on `develop` (Phase 1); recorded on 2027-01-01.
 
+Updated by [ADR-012 - Version Pinning and Draft/Publish Lifecycle on WorkflowSnapshot](ADR-012-version-pinning-and-publish-lifecycle.md):
+`trigger_manual` and `_run` now validate and execute the run's pinned `graph_snapshot` (immutable per run) rather than the live draft at worker pickup, except legacy rows with an empty `graph_snapshot`.
+
 Builds on:
 
 - [ADR-003 - Workflow CRUD and Atomic Graph API](ADR-003-workflow-crud-graph-api.md)

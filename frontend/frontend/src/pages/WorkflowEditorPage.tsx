@@ -91,6 +91,33 @@ function graphSignature(nodes: Node<WorkflowNodeData>[], edges: Edge[]): string 
   return JSON.stringify({ nodes: fromRfNodes(nodes), edges: fromRfEdges(edges) });
 }
 
+function graphContentKey(
+  graphNodes: WorkflowNode[],
+  graphEdges: { source_node_id: string; target_node_id: string; source_handle?: string; target_handle?: string }[],
+): string {
+  const ns = graphNodes
+    .map((n) => ({
+      id: String(n.id ?? ''),
+      node_type: n.node_type,
+      name: n.name,
+      configuration: n.configuration || {},
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const es = graphEdges
+    .map((e) => ({
+      source_node_id: String(e.source_node_id),
+      target_node_id: String(e.target_node_id),
+      source_handle: e.source_handle || '',
+      target_handle: e.target_handle || '',
+    }))
+    .sort((a, b) =>
+      `${a.source_node_id}|${a.target_node_id}|${a.source_handle}`.localeCompare(
+        `${b.source_node_id}|${b.target_node_id}|${b.source_handle}`,
+      ),
+    );
+  return JSON.stringify({ nodes: ns, edges: es });
+}
+
 export default function WorkflowEditorPage() {
   const { orgId, workflowId } = useParams();
   const oid = Number(orgId);
@@ -104,6 +131,7 @@ export default function WorkflowEditorPage() {
   const [selectedExecId, setSelectedExecId] = useState<string | null>(null);
   const [preview, setPreview] = useState<WorkflowSnapshot | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<WorkflowSnapshot | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -157,6 +185,21 @@ export default function WorkflowEditorPage() {
   const selectedNode = nodes.find((node) => node.id === selectedId) || null;
   const currentSignature = useMemo(() => graphSignature(nodes, edges), [nodes, edges]);
   const dirty = !!graph.data && currentSignature !== savedSignature;
+  const isActive = wf.data?.is_active ?? true;
+  const activeSnapshot = useMemo(
+    () => (snaps.data || []).find((s) => s.id === wf.data?.active_snapshot_id) || null,
+    [snaps.data, wf.data?.active_snapshot_id],
+  );
+  const nextVersionNumber = useMemo(
+    () => (snaps.data || []).reduce((max, s) => Math.max(max, s.version), 0) + 1,
+    [snaps.data],
+  );
+  const draftDiffersFromPublished = useMemo(() => {
+    if (!activeSnapshot) return false;
+    const canvasKey = graphContentKey(fromRfNodes(nodes), fromRfEdges(edges));
+    const publishedKey = graphContentKey(activeSnapshot.graph?.nodes || [], activeSnapshot.graph?.edges || []);
+    return canvasKey !== publishedKey;
+  }, [activeSnapshot, nodes, edges]);
 
   useEffect(() => {
     if (!selectedNode) {
@@ -259,18 +302,10 @@ export default function WorkflowEditorPage() {
     onError: (err: unknown) => toast.error('Could not restore snapshot', errorMessage(err, 'Please try again.')),
   });
 
-  const runWorkflow = useMutation({
+  const publishWorkflow = useMutation({
     mutationFn: async () => {
-      let payload: any = {};
-      if (runPayload.trim()) {
-        try {
-          payload = JSON.parse(runPayload);
-        } catch {
-          throw new Error('Run payload must be valid JSON before running.');
-        }
-      }
-      // The backend executes the persisted graph, so flush any canvas edits
-      // first. This keeps "Run now" aligned with what the user sees.
+      // Publishing freezes the saved draft; flush unsaved canvas edits first so
+      // what gets published matches what the user sees on the canvas.
       if (dirty) {
         const saved = await workflows.saveGraph(oid, wid, {
           nodes: fromRfNodes(nodes),
@@ -282,21 +317,76 @@ export default function WorkflowEditorPage() {
         setEdges(nextEdges);
         setSavedSignature(graphSignature(nextNodes, nextEdges));
       }
-      return workflows.run(oid, wid, payload);
+      return workflows.publish(oid, wid);
+    },
+    onSuccess: async ({ snapshot }) => {
+      setPublishOpen(false);
+      toast.success(`Published v${snapshot.version}`, `Active published version is now v${snapshot.version}. Earlier versions are unchanged.`);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['workflow', oid, wid] }),
+        qc.invalidateQueries({ queryKey: ['workflows', oid] }),
+        qc.invalidateQueries({ queryKey: ['snapshots', oid, wid] }),
+      ]);
+    },
+    onError: (err: unknown) => toast.error('Could not publish version', errorMessage(err, 'Check that the graph is valid and has at least one node.')),
+  });
+
+  const toggleActive = useMutation({
+    mutationFn: (nextActive: boolean) =>
+      nextActive ? workflows.activate(oid, wid) : workflows.deactivate(oid, wid),
+    onSuccess: async (updated) => {
+      toast.success(
+        updated.is_active ? 'Workflow activated' : 'Workflow deactivated',
+        updated.is_active
+          ? 'New draft and published runs are allowed.'
+          : 'New runs are blocked. Runs already queued or running will still finish.',
+      );
+      await qc.invalidateQueries({ queryKey: ['workflow', oid, wid] });
+    },
+    onError: (err: unknown) => toast.error('Could not change workflow status', errorMessage(err, 'Please try again.')),
+  });
+
+  const runWorkflow = useMutation({
+    mutationFn: async (options?: { snapshotId?: string | null }) => {
+      const snapshotId = options?.snapshotId ?? null;
+      let payload: any = {};
+      if (runPayload.trim()) {
+        try {
+          payload = JSON.parse(runPayload);
+        } catch {
+          throw new Error('Run payload must be valid JSON before running.');
+        }
+      }
+      // Draft runs flush canvas edits so they match the canvas. Published / specific
+      // version runs deliberately ignore dirty draft edits and never touch the draft.
+      if (!snapshotId && dirty) {
+        const saved = await workflows.saveGraph(oid, wid, {
+          nodes: fromRfNodes(nodes),
+          edges: fromRfEdges(edges),
+        });
+        const nextNodes = toRfNodes(saved.nodes || []);
+        const nextEdges = toRfEdges(saved.edges || []);
+        setNodes(nextNodes);
+        setEdges(nextEdges);
+        setSavedSignature(graphSignature(nextNodes, nextEdges));
+      }
+      return workflows.run(oid, wid, payload, snapshotId);
     },
     onSuccess: async (execution: WorkflowExecution) => {
       setSelectedExecId(execution.id);
+      setPreview(null);
       setTab('runs');
+      const pinLabel = execution.version != null ? `snapshot v${execution.version}` : 'pinned draft';
       if (execution.status === 'succeeded') {
-        toast.success('Run succeeded', 'Open the run details to inspect node outputs.');
+        toast.success('Run succeeded', `Executed ${pinLabel}. Open the run details to inspect node outputs.`);
       } else if (execution.status === 'queued' || execution.status === 'running') {
-        toast.info('Run queued', 'Waiting for a background worker; results will update automatically.');
+        toast.info('Run queued', `Pinned to ${pinLabel}. Waiting for a background worker; results update automatically.`);
       } else {
         toast.error(`Run ${execution.status}`, execution.error || 'Inspect the run details for the failing node.');
       }
       await qc.invalidateQueries({ queryKey: ['executions', oid, wid] });
     },
-    onError: (err: unknown) => toast.error('Could not start run', errorMessage(err, 'Please check the workflow graph.')),
+    onError: (err: unknown) => toast.error('Could not start run', errorMessage(err, 'Please check the workflow graph and that it is active.')),
   });
 
   const onConnect = useCallback(
@@ -408,7 +498,7 @@ export default function WorkflowEditorPage() {
             <span>/</span>
             <span>Workflow</span>
           </div>
-          <div className="editor-title-row">
+          <div className="editor-title-row" style={{ flexWrap: 'wrap' }}>
             <span className="editor-title">{name || wf.data?.name || 'Workflow'}</span>
             <span className={`editor-save-state ${dirty ? 'dirty' : ''}`}>
               {saveGraph.isPending ? (
@@ -419,6 +509,15 @@ export default function WorkflowEditorPage() {
                 <><Icon name="check" size={12} /> All changes saved</>
               )}
             </span>
+            {!isActive && <span className="badge danger" title="Inactive workflows cannot start new runs">Inactive</span>}
+            {activeSnapshot ? (
+              <span className="badge info" title="Active published version">Published v{activeSnapshot.version}</span>
+            ) : (
+              <span className="badge" title="Publish to make a version available to Run published">Not published</span>
+            )}
+            {activeSnapshot && draftDiffersFromPublished && (
+              <span className="badge warn" title="Draft graph differs from the active published version. Publish to promote it.">Draft differs</span>
+            )}
           </div>
         </div>
         <div className="editor-actions">
@@ -440,8 +539,35 @@ export default function WorkflowEditorPage() {
           <button className="btn btn-primary btn-sm" onClick={() => saveGraph.mutate()} disabled={saveGraph.isPending || !graph.data}>
             <Icon name="save" size={15} /> <span className="label">Save graph</span>
           </button>
-          <button className="btn btn-dark btn-sm" onClick={() => runWorkflow.mutate()} disabled={runWorkflow.isPending}>
-            <Icon name="play" size={14} /> <span className="label">{runWorkflow.isPending ? 'Running…' : 'Run now'}</span>
+          <button
+            className="btn btn-sm"
+            onClick={() => setPublishOpen(true)}
+            disabled={!graph.data || nodes.length === 0 || publishWorkflow.isPending}
+            title={nodes.length === 0 ? 'Add at least one node before publishing' : 'Freeze draft as the next published version'}
+          >
+            <Icon name="layers" size={14} /> <span className="label">Publish</span>
+          </button>
+          <button
+            className="btn btn-dark btn-sm"
+            onClick={() => runWorkflow.mutate({ snapshotId: null })}
+            disabled={runWorkflow.isPending || !isActive}
+            title={!isActive ? 'Workflow is inactive — activate it in the Runs tab' : 'Save draft if needed, freeze it, and run it'}
+          >
+            <Icon name="play" size={14} /> <span className="label">{runWorkflow.isPending ? 'Running…' : 'Run draft'}</span>
+          </button>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => activeSnapshot && runWorkflow.mutate({ snapshotId: activeSnapshot.id })}
+            disabled={!activeSnapshot || runWorkflow.isPending || !isActive}
+            title={
+              !isActive
+                ? 'Workflow is inactive — activate it in the Runs tab'
+                : activeSnapshot
+                  ? `Run immutable published snapshot v${activeSnapshot.version} (ignores draft edits)`
+                  : 'Publish a version first to run the published snapshot'
+            }
+          >
+            <Icon name="play" size={14} /> <span className="label">Run {activeSnapshot ? `v${activeSnapshot.version}` : 'published'}</span>
           </button>
           <button className="icon-btn danger" onClick={() => setDeleteOpen(true)} aria-label="Delete workflow" title="Delete workflow">
             <Icon name="trash" size={17} />
@@ -683,14 +809,14 @@ export default function WorkflowEditorPage() {
               <div className="section-head">
                 <div>
                   <div className="section-title">Run history</div>
-                  <div className="section-sub">Every manual run is recorded with per-node inputs, outputs, and timing.</div>
+                  <div className="section-sub">Each run executes a frozen copy of its graph (draft or version), so later edits never change what ran.</div>
                 </div>
                 <div className="toolbar">
                   <button className="btn btn-sm" onClick={() => { qc.invalidateQueries({ queryKey: ['executions', oid, wid] }); if (selectedExecId) qc.invalidateQueries({ queryKey: ['execution', oid, wid, selectedExecId] }); }}>
                     <Icon name="refresh" size={14} /> Refresh
                   </button>
-                  <button className="btn btn-primary btn-sm" onClick={() => runWorkflow.mutate()} disabled={runWorkflow.isPending}>
-                    <Icon name="play" size={13} /> {runWorkflow.isPending ? 'Running…' : 'Run again'}
+                  <button className="btn btn-primary btn-sm" onClick={() => runWorkflow.mutate({ snapshotId: null })} disabled={runWorkflow.isPending || !isActive}>
+                    <Icon name="play" size={13} /> {runWorkflow.isPending ? 'Running…' : 'Run draft'}
                   </button>
                 </div>
               </div>
@@ -701,9 +827,25 @@ export default function WorkflowEditorPage() {
                     <div className="card-title">Manual run</div>
                     <div className="card-sub">This JSON is passed to the manual trigger as the run payload.</div>
                   </div>
-                  <span className="pill"><Icon name="bolt" size={12} /> manual_trigger</span>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="pill"><Icon name="bolt" size={12} /> manual_trigger</span>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => toggleActive.mutate(!isActive)}
+                      disabled={toggleActive.isPending || !wf.data}
+                    >
+                      <Icon name={isActive ? 'lock' : 'check'} size={13} />
+                      {toggleActive.isPending ? 'Updating…' : isActive ? 'Deactivate' : 'Activate'}
+                    </button>
+                  </div>
                 </div>
                 <div className="card-body">
+                  {!isActive && (
+                    <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                      <Icon name="alert" size={15} />
+                      <span>This workflow is <strong>inactive</strong>. New runs are blocked; runs already queued or running will still finish.</span>
+                    </div>
+                  )}
                   <div className="field">
                     <label htmlFor="run-payload">Input payload (JSON)</label>
                     <textarea
@@ -715,9 +857,34 @@ export default function WorkflowEditorPage() {
                       onChange={(event) => setRunPayload(event.target.value)}
                     />
                   </div>
-                  <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
-                    <button className="btn btn-primary" onClick={() => runWorkflow.mutate()} disabled={runWorkflow.isPending}>
-                      <Icon name="play" size={14} /> {runWorkflow.isPending ? 'Running…' : 'Run now'}
+                  <div className="alert alert-info" style={{ marginTop: 12 }}>
+                    <Icon name="info" size={15} />
+                    <span>
+                      <strong>Run draft</strong> saves (if needed) and freezes your current draft.
+                      {activeSnapshot
+                        ? <> <strong>Run published v{activeSnapshot.version}</strong> runs only immutable snapshot v{activeSnapshot.version} — draft edits never affect it.</>
+                        : <> Publish a version to enable running an immutable published snapshot.</>}
+                    </span>
+                  </div>
+                  {dirty && activeSnapshot && (
+                    <div className="muted small" style={{ marginTop: 8 }}>
+                      You have unsaved canvas edits: they are saved for <strong>Run draft</strong> and ignored by <strong>Run published v{activeSnapshot.version}</strong>.
+                    </div>
+                  )}
+                  <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12, gap: 8 }}>
+                    <button
+                      className="btn btn-dark"
+                      onClick={() => runWorkflow.mutate({ snapshotId: null })}
+                      disabled={runWorkflow.isPending || !isActive}
+                    >
+                      <Icon name="play" size={14} /> {runWorkflow.isPending ? 'Starting…' : 'Run draft'}
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => activeSnapshot && runWorkflow.mutate({ snapshotId: activeSnapshot.id })}
+                      disabled={!activeSnapshot || runWorkflow.isPending || !isActive}
+                    >
+                      <Icon name="play" size={14} /> {activeSnapshot ? `Run published v${activeSnapshot.version}` : 'Run published'}
                     </button>
                   </div>
                 </div>
@@ -741,7 +908,12 @@ export default function WorkflowEditorPage() {
                         onClick={() => setSelectedExecId(run.id)}
                       >
                         <div className="run-item-top">
-                          <strong>{run.trigger_type}</strong>
+                          <div className="row" style={{ gap: 6 }}>
+                            <strong>{run.trigger_type}</strong>
+                            <span className={`badge ${run.version != null ? 'info' : ''}`}>
+                              {run.version != null ? `v${run.version}` : 'Draft'}
+                            </span>
+                          </div>
                           <StatusBadge status={run.status} />
                         </div>
                         <div className="run-item-meta">{run.id.slice(0, 8)} · {relativeTime(run.created_at)}</div>
@@ -766,13 +938,23 @@ export default function WorkflowEditorPage() {
                           <div className="eyebrow muted">Execution</div>
                           <strong className="mono">{execution.id.slice(0, 8)}</strong>
                         </div>
-                        <StatusBadge status={execution.status} />
+                        <div className="row" style={{ gap: 8 }}>
+                          <span className={`badge ${execution.version != null ? 'info' : ''}`}>
+                            {execution.version != null ? `Published v${execution.version}` : 'Draft run'}
+                          </span>
+                          <StatusBadge status={execution.status} />
+                        </div>
                       </div>
 
                       <div className="run-meta-grid">
                         <div className="run-meta-box"><span>Trigger</span><strong>{execution.trigger_type}</strong></div>
                         <div className="run-meta-box"><span>Started</span><strong>{formatDateTime(execution.started_at)}</strong></div>
                         <div className="run-meta-box"><span>Duration</span><strong>{durationBetween(execution.started_at, execution.finished_at)}</strong></div>
+                      </div>
+                      <div className="muted small">
+                        {execution.version != null
+                          ? `Executed pinned snapshot v${execution.version} (schema v${execution.schema_version}). Later draft edits or new publishes do not change it.`
+                          : 'Executed a draft graph frozen at trigger time. Later draft edits do not change it.'}
                       </div>
 
                       {execution.error && (
@@ -822,12 +1004,24 @@ export default function WorkflowEditorPage() {
             <div className="stack">
               <div className="section-head">
                 <div>
-                  <div className="section-title">Snapshots</div>
-                  <div className="section-sub">Versioned graph captures. Restoring replaces the current graph atomically.</div>
+                  <div className="section-title">Versions (Snapshots)</div>
+                  <div className="section-sub">
+                    Immutable version history. Snapshots save a checkpoint version; <strong>Publish</strong> also marks the new version as the active published version. Restoring only updates the draft.
+                  </div>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={() => createSnap.mutate()} disabled={createSnap.isPending || !graph.data || dirty} title={dirty ? 'Save the graph before creating a snapshot' : 'Create snapshot'}>
-                  <Icon name="camera" size={14} /> {createSnap.isPending ? 'Creating…' : 'Create snapshot'}
-                </button>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn btn-sm" onClick={() => createSnap.mutate()} disabled={createSnap.isPending || !graph.data || dirty} title={dirty ? 'Save the graph before creating a snapshot' : 'Save a version checkpoint without publishing'}>
+                    <Icon name="camera" size={14} /> {createSnap.isPending ? 'Creating…' : 'Save checkpoint'}
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setPublishOpen(true)}
+                    disabled={!graph.data || nodes.length === 0 || publishWorkflow.isPending}
+                    title={nodes.length === 0 ? 'Add at least one node before publishing' : 'Publish draft as next version'}
+                  >
+                    <Icon name="layers" size={14} /> Publish v{nextVersionNumber}
+                  </button>
+                </div>
               </div>
 
               <div className="card">
@@ -836,14 +1030,16 @@ export default function WorkflowEditorPage() {
                   {!snaps.isLoading && (snaps.data?.length ?? 0) === 0 && (
                     <div className="empty">
                       <span className="empty-icon"><Icon name="camera" size={22} /></span>
-                      <div className="empty-title">No snapshots yet</div>
-                      <div className="empty-text">Capture a version before risky graph changes so you can restore it later.</div>
-                      <button className="btn btn-primary" onClick={() => createSnap.mutate()} disabled={createSnap.isPending || dirty} title={dirty ? 'Save the graph before creating a snapshot' : 'Create snapshot'}>Create snapshot</button>
+                      <div className="empty-title">No versions yet</div>
+                      <div className="empty-text">Publish to create the first published version, or save a checkpoint before risky changes.</div>
+                      <button className="btn btn-primary" onClick={() => setPublishOpen(true)} disabled={nodes.length === 0}>Publish v1</button>
                     </div>
                   )}
                   {!snaps.isLoading && (snaps.data?.length ?? 0) > 0 && (
                     <div className="snapshot-list">
-                      {snaps.data!.map((snapshot) => (
+                      {snaps.data!.map((snapshot) => {
+                        const isPublishedVersion = snapshot.id === wf.data?.active_snapshot_id;
+                        return (
                         <div key={snapshot.id} className="snapshot-item">
                           <span className="snapshot-version">v{snapshot.version}</span>
                           <div className="snapshot-copy">
@@ -855,14 +1051,24 @@ export default function WorkflowEditorPage() {
                               <span>{formatDateTime(snapshot.created_at)}</span>
                             </div>
                           </div>
-                          <div className="row" style={{ gap: 6 }}>
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {isPublishedVersion && <span className="badge success" title="Active published version">Published</span>}
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => runWorkflow.mutate({ snapshotId: snapshot.id })}
+                              disabled={runWorkflow.isPending || !isActive}
+                              title={!isActive ? 'Workflow is inactive' : `Run immutable version v${snapshot.version}`}
+                            >
+                              <Icon name="play" size={12} /> Run
+                            </button>
                             <button className="btn btn-sm" onClick={() => setPreview(snapshot)}>Preview</button>
-                            <button className="btn btn-sm btn-soft" onClick={() => setRestoreTarget(snapshot)} disabled={restoreSnap.isPending}>
+                            <button className="btn btn-sm btn-soft" onClick={() => setRestoreTarget(snapshot)} disabled={restoreSnap.isPending} title="Copy into draft (does not publish)">
                               <Icon name="history" size={13} /> Restore
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -880,9 +1086,19 @@ export default function WorkflowEditorPage() {
         description={preview?.description || 'Read-only view of the captured graph.'}
         actions={
           preview ? (
-            <button className="btn btn-sm btn-primary" onClick={() => setRestoreTarget(preview)} disabled={restoreSnap.isPending}>
-              <Icon name="history" size={13} /> {restoreSnap.isPending ? 'Restoring…' : 'Restore version'}
-            </button>
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                className="btn btn-sm btn-dark"
+                onClick={() => runWorkflow.mutate({ snapshotId: preview.id })}
+                disabled={runWorkflow.isPending || !isActive}
+                title={!isActive ? 'Workflow is inactive' : `Run immutable v${preview.version}`}
+              >
+                <Icon name="play" size={13} /> Run v{preview.version}
+              </button>
+              <button className="btn btn-sm btn-primary" onClick={() => setRestoreTarget(preview)} disabled={restoreSnap.isPending}>
+                <Icon name="history" size={13} /> {restoreSnap.isPending ? 'Restoring…' : 'Restore to draft'}
+              </button>
+            </div>
           ) : null
         }
       >
@@ -893,9 +1109,15 @@ export default function WorkflowEditorPage() {
               <div className="run-meta-box"><span>Edges</span><strong>{(preview.graph?.edges || []).length}</strong></div>
               <div className="run-meta-box"><span>Captured</span><strong>{formatDateTime(preview.created_at)}</strong></div>
             </div>
+            {preview.id === wf.data?.active_snapshot_id && (
+              <div className="alert alert-success">
+                <Icon name="check" size={15} />
+                <span>This is the currently published version (<strong>v{preview.version}</strong>).</span>
+              </div>
+            )}
             <div className="alert alert-info">
-              <Icon name="info" size={15} />
-              <span>Restoring replaces the live graph with this snapshot in a single transaction.</span>
+              <Icon name="lock" size={15} />
+              <span>This version is immutable. Restoring copies it into your draft graph in one transaction — it does not change the published version or alter the snapshot.</span>
             </div>
             <div>
               <div className="node-exec-label">Graph JSON</div>
@@ -906,11 +1128,52 @@ export default function WorkflowEditorPage() {
       </Drawer>
 
       <Modal
+        open={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        title={`Publish version v${nextVersionNumber}`}
+        eyebrow="Draft → Published"
+        description="Freeze the draft as the next immutable version and mark it as the active published version."
+        size="sm"
+        footer={
+          <>
+            <button className="btn btn-ghost" onClick={() => setPublishOpen(false)}>Cancel</button>
+            <button
+              className="btn btn-primary"
+              onClick={() => publishWorkflow.mutate()}
+              disabled={publishWorkflow.isPending || nodes.length === 0}
+            >
+              {publishWorkflow.isPending ? <><span className="spin" /> Publishing…</> : <><Icon name="layers" size={15} /> Publish v{nextVersionNumber}</>}
+            </button>
+          </>
+        }
+      >
+        <div className="stack" style={{ gap: 10 }}>
+          {dirty && (
+            <div className="alert alert-info">
+              <Icon name="save" size={15} />
+              <span>You have unsaved canvas changes. They will be saved to the draft first and included in <strong>v{nextVersionNumber}</strong>.</span>
+            </div>
+          )}
+          <div className="alert alert-info">
+            <Icon name="lock" size={15} />
+            <span>
+              <strong>v{nextVersionNumber}</strong> becomes the active published version. <strong>Run published</strong> executes this exact frozen graph, even while you keep editing the draft.
+            </span>
+          </div>
+          {activeSnapshot && (
+            <div className="muted small">
+              Previously published v{activeSnapshot.version} stays unchanged in Snapshots — existing runs pinned to v{activeSnapshot.version} still finish on v{activeSnapshot.version}.
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
         open={!!restoreTarget}
         onClose={() => setRestoreTarget(null)}
         title={restoreTarget ? `Restore snapshot v${restoreTarget.version}` : 'Restore snapshot'}
         eyebrow="Version control"
-        description="Restoring replaces the live graph in a single transaction."
+        description="Restoring replaces the draft graph in a single transaction. The published version does not change until you publish."
         size="sm"
         footer={
           <>

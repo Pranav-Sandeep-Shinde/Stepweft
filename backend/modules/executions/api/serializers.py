@@ -24,6 +24,7 @@ class NodeExecutionSerializer(serializers.ModelSerializer):
 
 class WorkflowExecutionSerializer(serializers.ModelSerializer):
     node_executions = NodeExecutionSerializer(many=True, read_only=True)
+    version = serializers.SerializerMethodField()
 
     class Meta:
         model = WorkflowExecution
@@ -34,6 +35,9 @@ class WorkflowExecutionSerializer(serializers.ModelSerializer):
             "triggered_by_id",
             "trigger_type",
             "status",
+            "workflow_snapshot_id",
+            "version",
+            "schema_version",
             "input_payload",
             "output",
             "error",
@@ -45,6 +49,10 @@ class WorkflowExecutionSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
+    def get_version(self, obj):
+        return obj.workflow_snapshot.version if obj.workflow_snapshot_id else None
+
 
 class TriggerExecutionSerializer(serializers.Serializer):
     input_payload = serializers.JSONField(required=False, default=dict)
+    snapshot_id = serializers.UUIDField(required=False, allow_null=True)

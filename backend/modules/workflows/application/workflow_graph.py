@@ -22,6 +22,32 @@ class GraphValidationError(ValueError):
     """Raised when a graph cannot be saved or executed safely."""
 
 
+def serialize_graph(nodes, edges) -> dict:
+    """Convert ORM WorkflowNode / WorkflowEdge iterables into a JSON-safe graph dict."""
+    payload_nodes = [
+        {
+            "id": str(node.pk),
+            "node_type": node.node_type,
+            "name": node.name,
+            "configuration": node.configuration or {},
+            "position_x": node.position_x,
+            "position_y": node.position_y,
+        }
+        for node in nodes
+    ]
+    payload_edges = [
+        {
+            "id": str(edge.pk),
+            "source_node_id": str(edge.source_node_id),
+            "target_node_id": str(edge.target_node_id),
+            "source_handle": edge.source_handle or "",
+            "target_handle": edge.target_handle or "",
+        }
+        for edge in edges
+    ]
+    return {"nodes": payload_nodes, "edges": payload_edges}
+
+
 @dataclass(frozen=True)
 class GraphNode:
     id: str

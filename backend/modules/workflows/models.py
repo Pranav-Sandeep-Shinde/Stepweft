@@ -23,6 +23,14 @@ class Workflow(models.Model):
     )
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    active_snapshot = models.ForeignKey(
+        "WorkflowSnapshot",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_for_workflows",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -120,6 +128,7 @@ class WorkflowSnapshot(models.Model):
         related_name="snapshots",
     )
     version = models.PositiveIntegerField()
+    schema_version = models.PositiveSmallIntegerField(default=1)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
     graph = models.JSONField(default=dict)

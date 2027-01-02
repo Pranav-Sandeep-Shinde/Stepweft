@@ -1,4 +1,6 @@
+import copy
 import logging
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.db import transaction
@@ -12,8 +14,12 @@ from modules.organizations.application.rbac import (
     require_membership,
     require_role,
 )
-from modules.workflows.application.workflow_graph import GraphValidationError, validate_graph
-from modules.workflows.models import Workflow, WorkflowEdge, WorkflowNode
+from modules.workflows.application.workflow_graph import (
+    GraphValidationError,
+    serialize_graph,
+    validate_graph,
+)
+from modules.workflows.models import Workflow, WorkflowEdge, WorkflowNode, WorkflowSnapshot
 
 from .engine import NodeExecutionError, execute_node
 from .exceptions import (
@@ -26,38 +32,59 @@ from .exceptions import (
 MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
 logger = logging.getLogger(__name__)
 
-MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
-
 
 class ExecutionService:
     def list_executions(self, user, organization_id, workflow_id):
         require_membership(user, organization_id)
         workflow = self._get_workflow(organization_id, workflow_id)
-        return WorkflowExecution.objects.filter(workflow=workflow)
+        return WorkflowExecution.objects.filter(workflow=workflow).select_related("workflow_snapshot")
 
     def get_execution(self, user, organization_id, workflow_id, execution_id):
         require_membership(user, organization_id)
         workflow = self._get_workflow(organization_id, workflow_id)
         try:
-            return WorkflowExecution.objects.prefetch_related("node_executions").get(
-                pk=execution_id, workflow=workflow, organization_id=organization_id
+            return (
+                WorkflowExecution.objects.select_related("workflow_snapshot")
+                .prefetch_related("node_executions")
+                .get(
+                    pk=execution_id, workflow=workflow, organization_id=organization_id
+                )
             )
         except WorkflowExecution.DoesNotExist as exc:
             raise ExecutionNotFound("Execution not found.") from exc
 
     @transaction.atomic
-    def trigger_manual(self, user, organization_id, workflow_id, *, input_payload=None, run_async=None):
+    def trigger_manual(self, user, organization_id, workflow_id, *, input_payload=None, run_async=None, snapshot_id=None):
         membership = require_membership(user, organization_id)
         if not can_manage_workflows(membership):
             require_role(membership, MUTATING_ROLES, "Only owners and admins can run workflows.")
 
         workflow = self._get_workflow(organization_id, workflow_id)
-        nodes = list(WorkflowNode.objects.filter(workflow=workflow))
-        edges = list(WorkflowEdge.objects.filter(source_node__workflow=workflow).select_related("source_node", "target_node"))
+        if not workflow.is_active:
+            raise InvalidExecutionRequest("Workflow is inactive. Activate it before starting new runs.")
 
-        if not nodes:
+        snapshot = None
+        if snapshot_id is not None:
+            snapshot = WorkflowSnapshot.objects.filter(pk=snapshot_id, workflow=workflow).first()
+            if snapshot is None:
+                raise ExecutionNotFound("Workflow snapshot not found.")
+            raw_graph = copy.deepcopy(snapshot.graph or {})
+            graph_nodes = [dict(item) for item in raw_graph.get("nodes", [])]
+            graph_edges = [dict(item) for item in raw_graph.get("edges", [])]
+            schema_version = snapshot.schema_version
+        else:
+            nodes = list(WorkflowNode.objects.filter(workflow=workflow))
+            edges = list(WorkflowEdge.objects.filter(source_node__workflow=workflow))
+            graph = serialize_graph(nodes, edges)
+            graph_nodes, graph_edges = graph["nodes"], graph["edges"]
+            schema_version = 1
+
+        if not graph_nodes:
             raise InvalidExecutionRequest("Workflow has no nodes to execute.")
-        self._validate_execution_graph(nodes, edges)
+        try:
+            validate_graph(graph_nodes, graph_edges)
+        except GraphValidationError as exc:
+            raise InvalidExecutionRequest(str(exc)) from exc
 
         should_run_async = getattr(settings, "STEPWEFT_ASYNC_EXECUTIONS", False) if run_async is None else run_async
         if should_run_async and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
@@ -69,6 +96,9 @@ class ExecutionService:
             triggered_by=user,
             trigger_type=WorkflowExecution.TriggerType.MANUAL,
             status=WorkflowExecution.Status.QUEUED,
+            workflow_snapshot=snapshot,
+            graph_snapshot={"nodes": graph_nodes, "edges": graph_edges},
+            schema_version=schema_version,
             input_payload=input_payload or {},
             enqueue_attempts=1 if should_run_async else 0,
         )
@@ -77,7 +107,7 @@ class ExecutionService:
             transaction.on_commit(lambda: self._enqueue_execution(execution.pk))
             return execution
 
-        self._run(execution, nodes, edges)
+        self._run(execution)
         execution.refresh_from_db()
         return execution
 
@@ -115,14 +145,43 @@ class ExecutionService:
         except WorkflowExecution.DoesNotExist as exc:
             raise ExecutionNotFound("Execution not found.") from exc
 
+        return self._run(execution)
+
+    @staticmethod
+    def _materialize_run_graph(execution):
+        """Build nodes/edges from the run's pinned graph_snapshot (not the mutable draft)."""
+        graph = execution.graph_snapshot or {}
+        if graph.get("nodes"):
+            nodes = [
+                SimpleNamespace(
+                    pk=str(item["id"]),
+                    node_type=item["node_type"],
+                    name=item["name"],
+                    configuration=item.get("configuration") or {},
+                )
+                for item in graph["nodes"]
+            ]
+            edges = [
+                SimpleNamespace(
+                    pk=item.get("id"),
+                    source_node_id=str(item["source_node_id"]),
+                    target_node_id=str(item["target_node_id"]),
+                    source_handle=item.get("source_handle") or "",
+                    target_handle=item.get("target_handle") or "",
+                )
+                for item in graph.get("edges", [])
+            ]
+            return nodes, edges
+
+        # Fallback for legacy execution rows created before graph_snapshot existed.
         nodes = list(WorkflowNode.objects.filter(workflow_id=execution.workflow_id))
         edges = list(
             WorkflowEdge.objects.filter(source_node__workflow_id=execution.workflow_id)
             .select_related("source_node", "target_node")
         )
-        return self._run(execution, nodes, edges)
+        return nodes, edges
 
-    def _run(self, execution: WorkflowExecution, nodes, edges):
+    def _run(self, execution: WorkflowExecution, nodes=None, edges=None):
         # Atomic claim prevents duplicate runners (e.g. overlapping async threads)
         # from executing the same queued row twice.
         claimed = WorkflowExecution.objects.filter(
@@ -133,6 +192,13 @@ class ExecutionService:
             return execution
         execution.status = WorkflowExecution.Status.RUNNING
         execution.started_at = timezone.now()
+
+        if nodes is None or edges is None:
+            nodes, edges = self._materialize_run_graph(execution)
+        live_node_map = {
+            str(item.pk): item
+            for item in WorkflowNode.objects.filter(workflow_id=execution.workflow_id)
+        }
 
         try:
             self._validate_execution_graph(nodes, edges)
@@ -173,7 +239,7 @@ class ExecutionService:
 
             node_exec = NodeExecution.objects.create(
                 execution=execution,
-                node=node,
+                node=live_node_map.get(str(node.pk)),
                 node_id_snapshot=node.pk,
                 node_type=node.node_type,
                 node_name=node.name,

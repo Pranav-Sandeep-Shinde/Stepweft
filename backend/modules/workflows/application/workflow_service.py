@@ -11,9 +11,10 @@ from modules.organizations.application.rbac import (
 from modules.workflows.models import Workflow, WorkflowEdge, WorkflowNode, WorkflowSnapshot
 
 from .exceptions import InvalidWorkflowOperation, WorkflowAccessDenied, WorkflowNotFound
-from .workflow_graph import GraphValidationError, validate_graph
+from .workflow_graph import GraphValidationError, serialize_graph, validate_graph
 
 MUTATING_ROLES = {Role.OWNER, Role.ADMIN}
+GRAPH_SCHEMA_VERSION = 1
 
 
 class WorkflowService:
@@ -152,34 +153,76 @@ class WorkflowService:
 
     @transaction.atomic
     def create_snapshot(self, user, organization_id, workflow_id):
+        """Create an immutable checkpoint version of the saved draft (does not publish)."""
+        membership = require_membership(user, organization_id)
+        self._require_mutation_role(membership)
+        workflow = self._lock_workflow(organization_id, workflow_id)
+        graph = self._validated_draft_graph(workflow)
+        return self._create_snapshot_record(workflow, user, graph)
+
+    @transaction.atomic
+    def publish_workflow(self, user, organization_id, workflow_id):
+        """Validate the saved draft, freeze it as the next version, and mark it active."""
+        membership = require_membership(user, organization_id)
+        self._require_mutation_role(membership)
+        workflow = self._lock_workflow(organization_id, workflow_id)
+        graph = self._validated_draft_graph(workflow)
+        if not graph["nodes"]:
+            raise InvalidWorkflowOperation("Workflow has no nodes to publish.")
+        snapshot = self._create_snapshot_record(workflow, user, graph)
+        workflow.active_snapshot = snapshot
+        workflow.save(update_fields=["active_snapshot", "updated_at"])
+        return workflow, snapshot
+
+    @transaction.atomic
+    def activate_workflow(self, user, organization_id, workflow_id):
         membership = require_membership(user, organization_id)
         self._require_mutation_role(membership)
         workflow = self._get_workflow(organization_id, workflow_id)
-        nodes = list(
-            WorkflowNode.objects.filter(workflow=workflow).values(
-                "id", "node_type", "name", "configuration", "position_x", "position_y"
-            )
-        )
-        edges = list(
-            WorkflowEdge.objects.filter(source_node__workflow=workflow).values(
-                "id", "source_node_id", "target_node_id", "source_handle", "target_handle"
-            )
-        )
-        # normalize UUIDs for JSON storage
-        for n in nodes:
-            n["id"] = str(n["id"])
-        for e in edges:
-            e["id"] = str(e["id"])
-            e["source_node_id"] = str(e["source_node_id"])
-            e["target_node_id"] = str(e["target_node_id"])
+        workflow.is_active = True
+        workflow.save(update_fields=["is_active", "updated_at"])
+        return workflow
 
+    @transaction.atomic
+    def deactivate_workflow(self, user, organization_id, workflow_id):
+        membership = require_membership(user, organization_id)
+        self._require_mutation_role(membership)
+        workflow = self._get_workflow(organization_id, workflow_id)
+        workflow.is_active = False
+        workflow.save(update_fields=["is_active", "updated_at"])
+        return workflow
+
+    def _lock_workflow(self, organization_id, workflow_id):
+        # Row lock serializes version assignment so concurrent snapshots cannot
+        # compute the same Max(version) + 1 (unique constraint safety + clean UX).
+        # No select_related here so select_for_update never locks outer-join tables.
+        try:
+            return Workflow.objects.select_for_update().get(
+                pk=workflow_id, organization_id=organization_id
+            )
+        except Workflow.DoesNotExist as exc:
+            raise WorkflowNotFound("Workflow not found.") from exc
+
+    def _validated_draft_graph(self, workflow):
+        nodes = list(WorkflowNode.objects.filter(workflow=workflow))
+        edges = list(WorkflowEdge.objects.filter(source_node__workflow=workflow))
+        graph = serialize_graph(nodes, edges)
+        try:
+            validate_graph(graph["nodes"], graph["edges"])
+        except GraphValidationError as exc:
+            raise InvalidWorkflowOperation(str(exc)) from exc
+        return graph
+
+    @staticmethod
+    def _create_snapshot_record(workflow, user, graph):
         latest = WorkflowSnapshot.objects.filter(workflow=workflow).aggregate(Max("version"))["version__max"] or 0
         snapshot = WorkflowSnapshot(
             workflow=workflow,
             version=latest + 1,
+            schema_version=GRAPH_SCHEMA_VERSION,
             name=workflow.name,
             description=workflow.description,
-            graph={"nodes": nodes, "edges": edges},
+            graph=graph,
             created_by=user,
         )
         snapshot.full_clean()

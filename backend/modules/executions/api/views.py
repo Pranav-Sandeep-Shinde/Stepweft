@@ -54,6 +54,7 @@ class ExecutionListTriggerView(ExecutionAPIView):
             organization_id,
             workflow_id,
             input_payload=payload.validated_data.get("input_payload", {}),
+            snapshot_id=payload.validated_data.get("snapshot_id"),
         )
         return Response(WorkflowExecutionSerializer(execution).data, status=status.HTTP_201_CREATED)
 

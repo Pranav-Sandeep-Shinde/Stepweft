@@ -1,8 +1,8 @@
 # Stepweft
 
 A multi-tenant workflow automation platform. Teams can design a workflow graph
-visually, version it with snapshots, run it, and inspect every node's output and
-timing.
+visually, publish immutable versions from a draft, run drafts or published
+versions, and inspect every node's output and timing.
 
 ## Status: first-sprint MVP
 
@@ -11,6 +11,14 @@ Working today:
 - Session auth with CSRF-protected mutations
 - Organizations (tenants), memberships, and roles: Owner / Admin / Member
 - Workflow CRUD, atomic full-graph save/load, versioned snapshots and atomic restore
+- Draft vs. published lifecycle: immutable numbered versions backed by
+  `WorkflowSnapshot`, Publish sets `active_snapshot`, checkpoints don't publish,
+  restore only updates draft (ADR-012)
+- Version-pinned executions: every run stores a frozen `graph_snapshot` at trigger
+  time (plus `workflow_snapshot` FK for version runs), so draft edits or newer
+  publishes never change what a queued run or retry executes
+- Activate/Deactivate lifecycle: inactive workflows reject new runs (HTTP 400)
+  while already queued/running runs finish on their pinned graph
 - Visual editor based on React Flow with `manual_trigger`, `http_request`,
   `condition`, and `email_send` nodes
 - Email automation with `{{path}}` templating from the run payload or previous
@@ -23,9 +31,10 @@ Working today:
 - Run history with live polling while runs are queued/running, and snapshot
   preview/restore inside the editor
 
-Planned next: version-pinned executions (immutable published snapshots), per-node
-retries and idempotency keys, credential/connector isolation, WebSocket/Channels
-live updates, and hosted deployment.
+Planned next: failure recovery (per-node retries/backoff, timeouts, idempotency
+keys, durable outbox, stale-`running` leases, failed-step retry), SSRF protection
+for HTTP nodes, credential/connector isolation, WebSocket/Channels live updates,
+and hosted deployment.
 
 ## Tech stack
 
@@ -130,8 +139,8 @@ Open <http://127.0.0.1:5173>. The Vite dev server proxies `/api` and `/admin` to
 4. Add an **HTTP request**. Its default config calls
    `https://jsonplaceholder.typicode.com/todos/1`, which returns a sample todo.
 5. Drag from the trigger's bottom handle to the HTTP node's top handle.
-6. Click **Save graph**, then **Run now**.
-7. Open the **Runs** tab to see each node's status, output, and duration.
+6. Click **Save graph**, then **Run draft** (or **Publish** then **Run v1**).
+7. Open the **Runs** tab to see each node's status, output, duration, and version badge.
 
 ### Your first email automation
 
@@ -141,7 +150,7 @@ Open <http://127.0.0.1:5173>. The Vite dev server proxies `/api` and `/admin` to
    `{{input.email}}` with `{{input.name}}` in the subject and body.
 4. Keep the default run payload (`name` and `email`) or change it in the **Runs**
    tab.
-5. Click **Run now**, then open **Runs** to inspect the email node's output.
+5. Click **Run draft**, then open **Runs** to inspect the email node's output.
 
 In local development the message is written to `backend/.emails/`. For real
 delivery, set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend` and
@@ -152,14 +161,48 @@ Supported placeholders in email fields: `{{input.email}}`,
 `{{input.name}}`, `{{last.body.title}}`, and `{{nodes.<node-uuid>.body.title}}`.
 You can also use `{"from": "input.email"}` in any config field.
 
-To version the graph, save it first, then open **Snapshots** and choose
-**Create snapshot**. You can preview a snapshot and restore it atomically.
+### Versions, publishing, and run pinning
+
+- **Draft** is the live canvas (`WorkflowNode` / `WorkflowEdge` tables). Saving the
+  graph only edits the draft.
+- **Publish** (top bar, or **Publish v{n}** in **Versions (Snapshots)**) validates
+  the saved draft (saving dirty canvas edits first), creates immutable snapshot
+  `v{n+1}`, and sets it as `active_snapshot`. Publishing requires at least one
+  valid node and an Owner/Admin role.
+- **Save checkpoint** (formerly "Create snapshot", `POST .../snapshots/`) creates
+  the next numbered immutable `WorkflowSnapshot` as a version checkpoint **without**
+  changing the published version. Both checkpoints and publishes share the same
+  monotonic per-workflow `version` sequence.
+- **Run draft** saves dirty canvas edits, freezes a copy of that draft into the
+  run's `graph_snapshot`, and runs it. It does not create a snapshot version, so
+  testing repeatedly never spams version history. Runs list/detail show `Draft`
+  (API `version: null`).
+- **Run v{n} / Run published** runs `active_snapshot_id` (or any specific version's
+  **Run** button in **Versions (Snapshots)** / Preview drawer) by passing
+  `snapshot_id` to `POST .../executions/`. It ignores unsaved draft edits and never
+  writes to the draft. Runs show `v{n}` (API `version: n`, `workflow_snapshot_id`).
+- **Pinning guarantee:** once triggered, a run executes its frozen `graph_snapshot`.
+  Editing the draft, publishing a newer version, or deleting draft nodes before a
+  worker picks up a queued run never changes what that run executes.
+- **Restore** copies an immutable version into the draft atomically. It does not
+  edit the snapshot and does not change the published version until you Publish.
+- **Activate / Deactivate** (Runs tab manual run card) toggles `is_active`.
+  Deactivating blocks all new runs (HTTP 400) while already queued or running runs
+  still finish on their pinned graph.
+
+Key versioning endpoints (all under `/api/v1/organizations/{org_id}/workflows/{workflow_id}/`):
+
+| Method & path | Effect |
+|---|---|
+| `POST publish/` | Validate draft, create next immutable version, set `active_snapshot` → `201 {workflow, snapshot}` |
+| `POST activate/` / `POST deactivate/` | Set `is_active` (`true` / `false`) → `200 Workflow` |
+| `POST snapshots/` | Create next immutable checkpoint version without publishing → `201 WorkflowSnapshot` |
+| `POST snapshots/{snapshot_id}/restore/` | Replace draft graph/metadata from snapshot (published version unchanged) → `200` |
+| `POST executions/` | Body `{input_payload?, snapshot_id?}` — omit `snapshot_id` for draft run, pass version UUID to pin to a version → `201 WorkflowExecution` |
 
 Editor behavior worth knowing:
 
-- **Run now** saves unsaved graph edits before starting, because execution uses
-  the persisted graph.
-- **Snapshot** is disabled while the graph has unsaved changes.
+- **Snapshot / Save checkpoint** is disabled while the graph has unsaved changes.
 - **Restore** asks for confirmation and discards unsaved canvas changes.
 - HTTP URLs must include `http://` or `https://`.
 

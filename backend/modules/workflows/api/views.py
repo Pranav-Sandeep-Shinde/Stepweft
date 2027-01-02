@@ -110,6 +110,32 @@ class WorkflowSnapshotDetailView(WorkflowAPIView):
         return Response(WorkflowSnapshotSerializer(snapshot).data)
 
 
+class WorkflowPublishView(WorkflowAPIView):
+    def post(self, request, organization_id, workflow_id):
+        workflow, snapshot = self.service.publish_workflow(
+            request.user, organization_id, workflow_id
+        )
+        return Response(
+            {
+                "workflow": WorkflowSerializer(workflow).data,
+                "snapshot": WorkflowSnapshotSerializer(snapshot).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class WorkflowActivateView(WorkflowAPIView):
+    def post(self, request, organization_id, workflow_id):
+        workflow = self.service.activate_workflow(request.user, organization_id, workflow_id)
+        return Response(WorkflowSerializer(workflow).data)
+
+
+class WorkflowDeactivateView(WorkflowAPIView):
+    def post(self, request, organization_id, workflow_id):
+        workflow = self.service.deactivate_workflow(request.user, organization_id, workflow_id)
+        return Response(WorkflowSerializer(workflow).data)
+
+
 class WorkflowSnapshotRestoreView(WorkflowAPIView):
     def post(self, request, organization_id, workflow_id, snapshot_id):
         workflow, snapshot = self.service.restore_snapshot(

@@ -32,7 +32,14 @@ export const workflows = {
   snapshots: (orgId: number, id: string) => api.get<WorkflowSnapshot[]>(`/organizations/${orgId}/workflows/${id}/snapshots/`).then(r => r.data),
   createSnapshot: (orgId: number, id: string) => api.post<WorkflowSnapshot>(`/organizations/${orgId}/workflows/${id}/snapshots/`).then(r => r.data),
   restoreSnapshot: (orgId: number, id: string, snapshotId: string) => api.post<WorkflowGraph>(`/organizations/${orgId}/workflows/${id}/snapshots/${snapshotId}/restore/`).then(r => r.data),
+  publish: (orgId: number, id: string) => api.post<{ workflow: Workflow; snapshot: WorkflowSnapshot }>(`/organizations/${orgId}/workflows/${id}/publish/`, {}).then(r => r.data),
+  activate: (orgId: number, id: string) => api.post<Workflow>(`/organizations/${orgId}/workflows/${id}/activate/`).then(r => r.data),
+  deactivate: (orgId: number, id: string) => api.post<Workflow>(`/organizations/${orgId}/workflows/${id}/deactivate/`).then(r => r.data),
   executions: (orgId: number, id: string) => api.get<WorkflowExecution[]>(`/organizations/${orgId}/workflows/${id}/executions/`).then(r => r.data),
-  run: (orgId: number, id: string, input_payload: any = {}) => api.post<WorkflowExecution>(`/organizations/${orgId}/workflows/${id}/executions/`, { input_payload }).then(r => r.data),
+  run: (orgId: number, id: string, input_payload: any = {}, snapshotId?: string | null) =>
+    api.post<WorkflowExecution>(
+      `/organizations/${orgId}/workflows/${id}/executions/`,
+      snapshotId ? { input_payload, snapshot_id: snapshotId } : { input_payload },
+    ).then(r => r.data),
   execution: (orgId: number, id: string, execId: string) => api.get<WorkflowExecution>(`/organizations/${orgId}/workflows/${id}/executions/${execId}/`).then(r => r.data),
 };

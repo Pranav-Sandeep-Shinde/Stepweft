@@ -176,7 +176,7 @@
       </div>
     </div>
     <div class="badges">
-      <span class="badge live"><span class="pulse-dot"></span>ADR-001 → ADR-011</span>
+      <span class="badge live"><span class="pulse-dot"></span>ADR-001 → ADR-012</span>
       <span class="badge">Modular monolith + Celery workers</span>
       <span class="badge">Updated 2027-01-01</span>
     </div>
@@ -238,7 +238,7 @@
 
   <footer>
     <span>Stepweft · personal learning project · ADRs in docs/adr/</span>
-    <span>Next increments: version-pinned runs (ADR next) · per-node retries & idempotency · isolated email worker</span>
+    <span>Next increments (brief Phase 3): retries/backoff & timeouts · idempotency keys · durable outbox · stale-running leases · SSRF guard</span>
   </footer>
 </div>
 
@@ -268,9 +268,9 @@ const NODES = [
     id: "spa", x: 42, y: 110, w: 234, h: 300, accent: COLORS.blue,
     title: "Browser SPA", sub: "Vite · React · TypeScript",
     lines: ["React Flow visual editor", "Inspector · JSON config", "TanStack Query + Axios", "CSRF bootstrap", "1s run / 2s list polling while active"],
-    chips: ["Run now", "Snapshots", "Runs tab"],
-    tag: "CLIENT", adr: "ADR-005, ADR-006",
-    detail: "Single-page application served by Vite in development. Uses session authentication and bootstraps CSRF from /api/v1/identity/csrf/. Auto-saves unsaved graph edits before Run now because execution reads the persisted graph."
+    chips: ["Run draft", "Publish / Run vN", "Versions tab", "Runs vN badges"],
+    tag: "CLIENT", adr: "ADR-005, ADR-006, ADR-012",
+    detail: "Single-page application served by Vite in development. Uses session authentication and bootstraps CSRF from /api/v1/identity/csrf/. Draft vs published UX (ADR-012): Publish freezes draft as v{n+1} and marks it active; Run draft saves dirty edits and freezes a draft copy; Run published vN runs active_snapshot without touching draft edits. Header shows Published vN / Draft differs / Inactive badges; Runs show vN or Draft."
   },
   {
     id: "session", x: 42, y: 444, w: 234, h: 180, accent: COLORS.blue,
@@ -283,10 +283,10 @@ const NODES = [
   {
     id: "api", x: 338, y: 110, w: 328, h: 452, accent: COLORS.blue,
     title: "Django API", sub: "Modular monolith · DRF",
-    lines: ["identity  ·  auth / csrf / seed_admin", "organizations  ·  tenants + RBAC", "workflows  ·  CRUD / graph / snapshots", "executions  ·  trigger / history / tasks", "health · notifications"],
-    chips: ["Graph validation", "on_commit dispatch", "Broker pre-flight → 503"],
-    tag: "APPLICATION", adr: "ADR-001, ADR-003, ADR-008, ADR-011",
-    detail: "One Django application organized into bounded modules. Graph saves are atomic full replacements guarded by backend graph validation (ADR-011). Runs validate the persisted graph and pre-flight Redis before creating a 'queued' row (HTTP 503 on broker outage, no orphan row), then dispatch via transaction.on_commit."
+    lines: ["identity  ·  auth / csrf / seed_admin", "organizations · tenants + RBAC", "workflows · publish / versions", "executions · pinned trigger", "health · notifications"],
+    chips: ["Graph validation", "Version pin + is_active gate", "on_commit / preflight → 503"],
+    tag: "APPLICATION", adr: "ADR-001, ADR-003, ADR-008, ADR-011, ADR-012",
+    detail: "One Django application organized into bounded modules. Graph saves are atomic full replacements guarded by backend graph validation (ADR-011). Publish (ADR-012) locks the workflow row (select_for_update), validates a non-empty draft, creates immutable WorkflowSnapshot v{n} with schema_version=1, and sets active_snapshot (checkpoints only add a version). Runs reject inactive workflows (HTTP 400), freeze graph_snapshot (+ workflow_snapshot FK when snapshot_id given), pre-flight Redis before creating a 'queued' row (HTTP 503 on outage, no orphan row), and dispatch via transaction.on_commit. Deactivation blocks new runs while queued/running runs finish."
   },
   {
     id: "reconciler", x: 338, y: 590, w: 328, h: 200, accent: COLORS.red,
@@ -299,10 +299,10 @@ const NODES = [
   {
     id: "pg", x: 728, y: 110, w: 298, h: 268, accent: COLORS.green,
     title: "PostgreSQL", sub: "SOURCE OF TRUTH",
-    lines: ["organizations · memberships", "workflows · nodes · edges", "workflow_snapshots (versioned JSON)", "workflow_executions (status, error)", "node_executions (I/O, timing)"],
-    chips: ["Durable audit trail"],
-    tag: "DATABASE", adr: "ADR-002, ADR-004, ADR-008",
-    detail: "Authoritative store for tenants, graphs, snapshots, and every execution's status and per-node outputs. Redis can restart without losing run history. Status transitions use atomic UPDATE ... WHERE status='queued' for idempotency."
+    lines: ["organizations · memberships", "workflows (+ active_snapshot, is_active)", "workflow_snapshots (immutable vN)", "workflow_executions (graph_snapshot)", "node_executions (I/O, timing)"],
+    chips: ["Durable audit trail", "Frozen graph per run"],
+    tag: "DATABASE", adr: "ADR-002, ADR-004, ADR-008, ADR-012",
+    detail: "Authoritative store for tenants, graphs, immutable versions, and every execution's frozen graph_snapshot and per-node outputs. Redis can restart without losing run history. Status transitions use atomic UPDATE ... WHERE status='queued' for idempotency. Snapshot uniqueness is enforced by UniqueConstraint(workflow, version) plus row-locked Max(version)+1 allocation."
   },
   {
     id: "redis", x: 728, y: 406, w: 298, h: 238, accent: COLORS.amber,
@@ -310,15 +310,15 @@ const NODES = [
     lines: ["db 0 · broker", "  workflows queue", "  email queue (reserved)", "db 1 · Celery result backend"],
     chips: ["Not source of truth"],
     tag: "BROKER", adr: "ADR-008",
-    detail: "Carries Celery task messages, not authoritative state. Only the execution UUID travels through Redis; the worker loads the graph and writes results to PostgreSQL. A staleness reconciler recovers from broker message loss."
+    detail: "Carries Celery task messages, not authoritative state. Only the execution UUID travels through Redis; the worker loads that execution's pinned graph_snapshot from PostgreSQL (not the mutable draft) and writes results back to PostgreSQL. A staleness reconciler recovers from broker message loss."
   },
   {
     id: "worker", x: 1088, y: 110, w: 368, h: 330, accent: COLORS.violet,
     title: "Celery worker", sub: "-A config worker -Q workflows",
-    lines: ["Task: stepweft.run_workflow_execution", "Atomic claim: queued → running", "Engine nodes:", "  manual_trigger · http_request", "  condition · email_send"],
-    chips: ["acks_late", "idempotent redelivery"],
-    tag: "EXECUTION", adr: "ADR-005, ADR-007, ADR-008",
-    detail: "Dedicated worker process consuming the workflows queue. Claims the Postgres execution row atomically, executes the saved graph node by node with {{path}} templating, and persists per-node inputs, outputs, errors, and timing."
+    lines: ["Task: stepweft.run_workflow_execution", "Atomic claim: queued → running", "Executes pinned graph_snapshot", "  manual_trigger · http_request", "  condition · email_send"],
+    chips: ["acks_late", "idempotent redelivery", "draft-edit safe"],
+    tag: "EXECUTION", adr: "ADR-005, ADR-007, ADR-008, ADR-012",
+    detail: "Dedicated worker process consuming the workflows queue. Claims the Postgres execution row atomically, executes execution.graph_snapshot (frozen at trigger time — never mutable WorkflowNode tables; live-table fallback only for pre-migration rows with empty graph_snapshot) with {{path}} templating, and persists per-node inputs, outputs, errors, and timing. NodeExecution links live node if still present (else NULL) and always stores node_id_snapshot/name."
   },
   {
     id: "outbound", x: 1088, y: 468, w: 368, h: 290, accent: COLORS.violet,
@@ -333,7 +333,7 @@ const NODES = [
 /* from / to are node ids; d is an SVG cubic path; steps lists when the edge is active */
 const EDGES = [
   { id: "e1", from: "spa", to: "api", color: COLORS.blue,
-    d: "M 276 250 C 305 250, 310 250, 338 250", label: "POST /runs", lx: 307, ly: 236,
+    d: "M 276 250 C 305 250, 310 250, 338 250", label: "POST run", lx: 307, ly: 236,
     steps: [0, 6], recoverySteps: [] },
   { id: "e2", from: "api", to: "pg", color: COLORS.green,
     d: "M 666 205 C 695 205, 700 205, 728 205", label: "queued row", lx: 697, ly: 191,
@@ -365,13 +365,13 @@ const EDGES = [
 ];
 
 const STEPS = [
-  { title: "Trigger from the editor", desc: "Run now auto-saves any unsaved graph edits, then POSTs a manual execution with the run payload.", code: "POST /api/v1/workflows/{id}/executions/", nodes: ["spa", "api"], edges: ["e1"] },
-  { title: "Validate & persist queued in Postgres", desc: "Validate graph and pre-flight Redis; create a durable WorkflowExecution row with status='queued' inside the request transaction.", code: "validate_graph() → INSERT workflow_executions ('queued')", nodes: ["api", "pg"], edges: ["e2"] },
+  { title: "Publish a version or trigger a run", desc: "Publish (owner/admin) locks the workflow row, validates non-empty draft, writes immutable snapshot v{n} and sets active_snapshot. Runs choose draft (auto-saves dirty canvas) or a snapshot_id (Run published / snapshot Run) — inactive workflows are rejected with HTTP 400.", code: "POST .../workflows/{id}/publish/  |  POST .../executions/ {input_payload, snapshot_id?}", nodes: ["spa", "api"], edges: ["e1"] },
+  { title: "Validate, pin graph_snapshot & queue", desc: "Validate the selected graph, pre-flight Redis for async runs, and create a durable WorkflowExecution with status='queued' plus a frozen graph_snapshot copy (and workflow_snapshot FK for version runs). Later draft edits cannot change it.", code: "graph_snapshot={nodes,edges} → INSERT workflow_executions ('queued')", nodes: ["api", "pg"], edges: ["e2"] },
   { title: "Publish after commit", desc: "Only after the DB transaction commits, dispatch the Celery task to the workflows queue in Redis.", code: "transaction.on_commit → stepweft.run_workflow_execution(uuid)", nodes: ["api", "redis"], edges: ["e3"] },
-  { title: "Worker claims the row", desc: "The worker consumes the message and atomically claims queued → running, so redelivery cannot run a graph twice.", code: "UPDATE ... WHERE status='queued' RETURNING id", nodes: ["redis", "worker"], edges: ["e4", "e5"] },
-  { title: "Execute the saved graph", desc: "Nodes run in order: manual_trigger, http_request, condition, email_send. Templates resolve from input and prior outputs; secrets stay server-side.", code: "{{input.name}} · {{last.body.title}}", nodes: ["worker", "outbound"], edges: ["e6"] },
+  { title: "Worker claims the row", desc: "The worker consumes the message and atomically claims queued → running, so redelivery cannot run a graph twice. Even if deactivated meanwhile, this already-queued run proceeds.", code: "UPDATE ... WHERE status='queued'", nodes: ["redis", "worker"], edges: ["e4", "e5"] },
+  { title: "Execute the pinned graph", desc: "Materialize nodes/edges from execution.graph_snapshot (never mutable draft tables): manual_trigger, http_request, condition, email_send. Templates resolve from input and prior outputs; secrets stay server-side.", code: "graph_snapshot.nodes → execute_node() · {{input.name}}", nodes: ["worker", "outbound"], edges: ["e6"] },
   { title: "Write durable results", desc: "Per-node inputs, outputs, errors, timing, and final status are written to PostgreSQL. Email is captured locally or sent via SMTP.", code: "status='succeeded' · node_executions[]", nodes: ["worker", "pg"], edges: ["e5", "e2"] },
-  { title: "Editor polls and renders", desc: "While queued or running, the UI polls the selected run every 1s (and the runs list every 2s) until a terminal status.", code: "GET .../executions/{id}/ → succeeded", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
+  { title: "Editor polls and renders version badges", desc: "While queued or running, the UI polls the selected run every 1s (and the runs list every 2s) until a terminal status. Each run shows 'Draft' or 'v{n}' so you always know which graph produced it.", code: "GET .../executions/{id}/ → version: 3 | null, status='succeeded'", nodes: ["pg", "api", "spa"], edges: ["e7", "e8"] }
 ];
 
 const RECOVERY_STEPS = [
